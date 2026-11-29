@@ -9,8 +9,22 @@ from flask import Flask, request, jsonify, render_template_string, send_from_dir
 import bot_memory as brain
 
 app = Flask(__name__, static_folder=None)
-SESSION_PATH = os.path.expanduser("~/.jannat_firebase_session.json")
-GEMINI_KEY = os.getenv("GEMINI_API_KEY")
+SESSION_PATH = ""
+WEB_ROOT = os.path.expanduser("~/Jannat-ai-github")
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+
+
+def configure_storage(data_dir):
+    global WEB_ROOT, SESSION_PATH, GEMINI_KEY
+    WEB_ROOT = os.path.join(data_dir, "www")
+    SESSION_PATH = os.path.join(data_dir, "jannat_firebase_session.json")
+    config_path = os.path.join(data_dir, "gemini_config.json")
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            GEMINI_KEY = json.load(f).get("gemini_api_key", "")
+    except (OSError, ValueError):
+        GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+
 
 PAGE = r"""
 <!DOCTYPE html>
@@ -180,12 +194,113 @@ def get_firebase_session():
 
 @app.route("/")
 def home():
-    return send_from_directory(os.path.expanduser("~/Jannat-ai-github"), "index.html")
+    return send_from_directory(WEB_ROOT, "index.html")
 
 
 @app.route("/static/<path:filename>")
 def new_static_files(filename):
-    return send_from_directory(os.path.expanduser("~/Jannat-ai-github/static"), filename)
+    return send_from_directory(os.path.join(WEB_ROOT, "static"), filename)
+
+
+
+@app.route("/api/status", methods=["GET"])
+def setup_status():
+    firebase_configured = False
+
+    try:
+        with open(SESSION_PATH, "r", encoding="utf-8") as f:
+            session = json.load(f)
+
+        firebase_configured = all(
+            isinstance(session.get(key), str) and session[key].strip()
+            for key in ("api_key", "refresh_token", "localId")
+        )
+    except (OSError, ValueError, TypeError):
+        firebase_configured = False
+
+    return jsonify(
+        gemini_configured=bool(GEMINI_KEY),
+        firebase_configured=firebase_configured
+    )
+
+
+@app.route("/api/setup/gemini", methods=["POST"])
+def setup_gemini():
+    global GEMINI_KEY
+
+    data = request.get_json(silent=True) or {}
+    key = str(data.get("api_key", "")).strip()
+
+    if len(key) < 10:
+        return jsonify(error="সঠিক Gemini API Key দাও।"), 400
+
+    config_path = os.path.join(
+        os.path.dirname(SESSION_PATH), "gemini_config.json"
+    )
+    os.makedirs(os.path.dirname(config_path), exist_ok=True)
+
+    with open(config_path, "w", encoding="utf-8") as f:
+        json.dump({"gemini_api_key": key}, f)
+
+    os.chmod(config_path, 0o600)
+    GEMINI_KEY = key
+
+    return jsonify(success=True)
+
+
+@app.route("/api/setup/firebase", methods=["POST"])
+def setup_firebase():
+    data = request.get_json(silent=True) or {}
+
+    api_key = str(data.get("api_key", "")).strip()
+    email = str(data.get("email", "")).strip()
+    password = data.get("password", "")
+
+    if not api_key or not email or not isinstance(password, str) or not password:
+        return jsonify(error="Firebase-এর সব তথ্য পূরণ করো।"), 400
+
+    url = (
+        "https://identitytoolkit.googleapis.com/v1/"
+        "accounts:signInWithPassword?key="
+        + urllib.parse.quote(api_key, safe="")
+    )
+
+    payload = json.dumps({
+        "email": email,
+        "password": password,
+        "returnSecureToken": True
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        session = {
+            "api_key": api_key,
+            "refresh_token": result["refreshToken"],
+            "localId": result["localId"]
+        }
+
+        os.makedirs(os.path.dirname(SESSION_PATH), exist_ok=True)
+        with open(SESSION_PATH, "w", encoding="utf-8") as f:
+            json.dump(session, f)
+
+        os.chmod(SESSION_PATH, 0o600)
+        return jsonify(success=True)
+
+    except urllib.error.HTTPError:
+        return jsonify(
+            error="Firebase Login ব্যর্থ হয়েছে। Email ও Password যাচাই করো।"
+        ), 401
+    except Exception:
+        return jsonify(error="Firebase-এর সঙ্গে সংযোগ করা যায়নি।"), 502
 
 
 @app.route("/api/chat", methods=["POST"])
@@ -196,8 +311,11 @@ def chat():
     if not message:
         return jsonify(error="আগে কিছু বলো বা লেখো।"), 400
 
+    if not SESSION_PATH or not os.path.isfile(SESSION_PATH):
+        return jsonify(error="আগে Firebase Login সম্পন্ন করো।"), 401
+
     if not GEMINI_KEY:
-        return jsonify(error="GEMINI_API_KEY সেট করা নেই।"), 500
+        return jsonify(error="Gemini API Key সেটআপ করা নেই।"), 500
 
     try:
         t0 = time.perf_counter()
@@ -258,15 +376,4 @@ def chat():
         import traceback
         print("Jannat error:", repr(e), flush=True)
         traceback.print_exc()
-        return jsonify(error="সমস্যা হয়েছে। Termux-এর আউটপুট দেখে নাও।"), 500
-
-
-if __name__ == "__main__":
-    if not os.path.exists(SESSION_PATH):
-        print("Firebase session পাওয়া যায়নি। আগে bot_memory.py চালিয়ে লগইন করো।")
-    elif not GEMINI_KEY:
-        print("GEMINI_API_KEY পাওয়া যায়নি। আগে সেট করো।")
-    else:
-        print("Jannat interface চালু হচ্ছে…")
-        print("ফোনের Chrome-এ http://127.0.0.1:5001 খোলো।")
-        app.run(host="127.0.0.1", port=5001, debug=False)
+        return jsonify(error="দুঃখিত, Jannat-এর সার্ভারে সমস্যা হয়েছে। সেটআপ পরীক্ষা করে আবার চেষ্টা করো।"), 500

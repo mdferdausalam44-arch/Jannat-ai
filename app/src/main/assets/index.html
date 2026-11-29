@@ -143,6 +143,28 @@ body {
   transform: scale(0.92);
 }
 
+.language-picker {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.language-option {
+  padding: 8px 20px;
+  border: 1px solid #31515a;
+  border-radius: 20px;
+  background: #10202a;
+  color: #9bb8bf;
+  font-size: 14px;
+}
+
+.language-option.active {
+  border-color: #4de9db;
+  background: #12343b;
+  color: #65fff0;
+  box-shadow: 0 0 10px #16bcb255;
+}
+
 .footer {
   margin-top: auto;
   padding-top: 35px;
@@ -150,6 +172,39 @@ body {
   font-size: 11px;
   letter-spacing: 2px;
 }
+
+.setup-panel {
+  display: none;
+  width: 100%;
+  max-width: 500px;
+  margin-top: 25px;
+  padding: 18px;
+  border: 1px solid #31515a;
+  border-radius: 16px;
+  background: #0b1b24;
+}
+.setup-panel input {
+  width: 100%;
+  margin: 7px 0 12px;
+  padding: 12px;
+  border: 1px solid #31515a;
+  border-radius: 9px;
+  background: #102d35;
+  color: white;
+}
+.setup-panel button {
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid #4de9db;
+  border-radius: 9px;
+  background: #12343b;
+  color: #65fff0;
+}
+.setup-panel h3 { color: #65fff0; margin-bottom: 14px; }
+.setup-panel label { color: #9bbbc2; font-size: 13px; }
+#setup-result { color: #65fff0; margin-top: 12px; }
+
 </style>
 </head>
 
@@ -173,9 +228,40 @@ body {
 
   <button class="mic">🎙</button>
 
+  <div class="language-picker">
+    <button type="button" class="language-option active" data-lang="bn-BD">বাংলা</button>
+    <button type="button" class="language-option" data-lang="en-US">English</button>
+  </div>
+
   <div class="message">
     তোমার কথা শুনতে প্রস্তুত আছি ❤️
   </div>
+
+
+  <section class="setup-panel" id="setup-panel">
+    <h3>JANNAT AI SETUP</h3>
+
+    <label>Gemini API Key</label>
+    <input id="gemini-key" type="password" autocomplete="off"
+           placeholder="Gemini API Key">
+
+    <button type="button" id="save-gemini">Save Gemini Key</button>
+
+    <label>Firebase Web API Key</label>
+    <input id="firebase-key" type="password" autocomplete="off"
+           placeholder="Firebase Web API Key">
+
+    <label>Firebase Email</label>
+    <input id="firebase-email" type="email" autocomplete="off"
+           placeholder="তোমার Firebase Email">
+
+    <label>Firebase Password</label>
+    <input id="firebase-password" type="password"
+           autocomplete="new-password" placeholder="Firebase Password">
+
+    <button type="button" id="firebase-login">Firebase Login</button>
+    <p id="setup-result"></p>
+  </section>
 
   <div class="footer">
     YOUR PERSONAL AI ASSISTANT

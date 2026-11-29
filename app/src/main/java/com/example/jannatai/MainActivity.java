@@ -4,15 +4,30 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import com.chaquo.python.AndroidPlatform;
+import com.chaquo.python.Python;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private WebView webView;
     private PermissionRequest pendingRequest;
     private static final int MIC_PERMISSION_CODE = 101;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private ExecutorService startupExecutor;
+    private volatile boolean activityDestroyed = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -21,15 +36,17 @@ public class MainActivity extends Activity {
         webView = new WebView(this);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
-
         webView.setWebViewClient(new WebViewClient());
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> {
+                    if (activityDestroyed) {
+                        request.deny();
+                        return;
+                    }
                     boolean audioRequested = false;
-
                     for (String resource : request.getResources()) {
                         if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
                             audioRequested = true;
@@ -44,13 +61,13 @@ public class MainActivity extends Activity {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                             == PackageManager.PERMISSION_GRANTED) {
                         request.grant(new String[]{
-                            PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                PermissionRequest.RESOURCE_AUDIO_CAPTURE
                         });
                     } else {
                         pendingRequest = request;
                         requestPermissions(
-                            new String[]{Manifest.permission.RECORD_AUDIO},
-                            MIC_PERMISSION_CODE
+                                new String[]{Manifest.permission.RECORD_AUDIO},
+                                MIC_PERMISSION_CODE
                         );
                     }
                 });
@@ -58,7 +75,110 @@ public class MainActivity extends Activity {
         });
 
         setContentView(webView);
-        webView.loadUrl("http://127.0.0.1:5001/");
+        webView.loadData(
+                "Jannat AI চালু হচ্ছে...",
+                "text/plain",
+                "UTF-8"
+        );
+
+        startupExecutor = Executors.newSingleThreadExecutor();
+        startupExecutor.execute(() -> {
+            try {
+                File webRoot = new File(getFilesDir(), "www");
+                copyAssets("", webRoot);
+                if (Thread.currentThread().isInterrupted() || activityDestroyed) return;
+
+                if (!Python.isStarted()) {
+                    Python.start(new AndroidPlatform(getApplicationContext()));
+                }
+
+                Python.getInstance()
+                        .getModule("main")
+                        .callAttr("start", getFilesDir().getAbsolutePath());
+
+                handler.post(() -> {
+                    if (!activityDestroyed && webView != null) {
+                        webView.loadUrl("http://127.0.0.1:5001/");
+                    }
+                });
+
+            } catch (Exception e) {
+                String error = "Jannat চালু করা যায়নি: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage();
+
+                handler.post(() -> {
+                    if (!activityDestroyed && webView != null) {
+                        webView.loadData(error, "text/plain", "UTF-8");
+                    }
+                });
+            }
+        });
+    }
+
+    private void copyAssets(String assetPath, File destination) throws Exception {
+        String[] requiredFiles = {
+                "index.html",
+                "static/js/app.js"
+        };
+
+        for (String file : requiredFiles) {
+            String[] parts = file.split("/");
+            String currentAsset = "";
+            File currentDestination = destination;
+
+            for (int i = 0; i < parts.length; i++) {
+                currentAsset = currentAsset.isEmpty()
+                        ? parts[i] : currentAsset + "/" + parts[i];
+
+                currentDestination = new File(currentDestination, parts[i]);
+
+                if (i < parts.length - 1) {
+                    if (!currentDestination.exists()) currentDestination.mkdirs();
+                } else {
+                    File parent = currentDestination.getParentFile();
+                    if (parent != null) parent.mkdirs();
+
+                    try (InputStream input = getAssets().open(currentAsset);
+                         FileOutputStream output = new FileOutputStream(currentDestination)) {
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            output.write(buffer, 0, count);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        activityDestroyed = true;
+
+        handler.removeCallbacksAndMessages(null);
+
+        if (startupExecutor != null) {
+            startupExecutor.shutdownNow();
+            startupExecutor = null;
+        }
+
+        if (pendingRequest != null) {
+            try {
+                pendingRequest.deny();
+            } catch (Exception ignored) {
+            }
+            pendingRequest = null;
+        }
+
+        if (webView != null) {
+            webView.stopLoading();
+            webView.setWebChromeClient(null);
+            webView.setWebViewClient(null);
+            webView.destroy();
+            webView = null;
+        }
+
+        super.onDestroy();
     }
 
     @Override
@@ -70,7 +190,7 @@ public class MainActivity extends Activity {
             if (grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 pendingRequest.grant(new String[]{
-                    PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE
                 });
             } else {
                 pendingRequest.deny();

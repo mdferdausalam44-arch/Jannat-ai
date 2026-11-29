@@ -2,7 +2,6 @@
 import os
 import json
 import uuid
-import getpass
 import urllib.request
 import urllib.error
 
@@ -29,81 +28,6 @@ def request_json(url, data=None, token=None):
     with urllib.request.urlopen(req, timeout=60) as response:
         return json.loads(response.read().decode("utf-8"))
 
-
-def firebase_login():
-    import urllib.parse
-
-    session_path = os.path.expanduser(
-        "~/.jannat_firebase_session.json"
-    )
-
-    def save_session(api_key, refresh_token, user_id):
-        with open(session_path, "w") as f:
-            json.dump({
-                "api_key": api_key,
-                "refresh_token": refresh_token,
-                "localId": user_id
-            }, f)
-        os.chmod(session_path, 0o600)
-
-    if os.path.exists(session_path):
-        try:
-            with open(session_path, "r") as f:
-                saved = json.load(f)
-
-            url = (
-                "https://securetoken.googleapis.com/v1/token?key="
-                + saved["api_key"]
-            )
-            data = urllib.parse.urlencode({
-                "grant_type": "refresh_token",
-                "refresh_token": saved["refresh_token"]
-            }).encode("utf-8")
-
-            req = urllib.request.Request(
-                url,
-                data=data,
-                headers={
-                    "Content-Type": "application/x-www-form-urlencoded"
-                },
-                method="POST"
-            )
-
-            with urllib.request.urlopen(req, timeout=30) as response:
-                result = json.loads(response.read().decode("utf-8"))
-
-            new_refresh = result.get(
-                "refresh_token", saved["refresh_token"]
-            )
-            save_session(
-                saved["api_key"], new_refresh, saved["localId"]
-            )
-            print("Firebase session restored!")
-            return result["id_token"], saved["localId"]
-
-        except Exception:
-            print("Saved session could not be restored. Log in again.")
-
-    api_key = input("Firebase Web API Key: ").strip()
-    email = input("Firebase account email: ").strip()
-    password = getpass.getpass("Firebase password: ")
-
-    url = (
-        "https://identitytoolkit.googleapis.com/v1/"
-        "accounts:signInWithPassword?key=" + api_key
-    )
-
-    result = request_json(url, {
-        "email": email,
-        "password": password,
-        "returnSecureToken": True
-    })
-
-    save_session(
-        api_key, result["refreshToken"], result["localId"]
-    )
-    print("Firebase login successful! Session saved.")
-    return result["idToken"], result["localId"]
 
 def read_memories(token, user_id):
     url = (
@@ -347,78 +271,4 @@ def extract_memory(api_key, message):
     if len(text) > 250:
         return None
     return text
-
-def main():
-    gemini_key = os.getenv("GEMINI_API_KEY")
-    if not gemini_key:
-        print("GEMINI_API_KEY paoa jacche na.")
-        print("Age Gemini API key environment variable set koro.")
-        return
-
-    token, user_id = firebase_login()
-    memories = read_memories(token, user_id)
-
-    print("\nAssalamu Alaikum! Ami Jannat.")
-    print("Banglay kotha bolo. Ber hote exit lekho.")
-    print("Saved memories:", len(memories))
-
-    history = read_history(token, user_id)
-    print("Loaded conversation messages:", len(history))
-
-    while True:
-        message = input("\nTumi: ").strip()
-
-        if message.lower() == "exit":
-            print("Jannat: Allah Hafez! Abar kotha hobe.")
-            break
-
-        if not message:
-            continue
-
-        try:
-            related_history = search_history(
-                token, user_id, message
-            )
-            answer = ask_gemini(
-                gemini_key, memories, history, message, related_history
-            )
-            print("\nJannat:", answer)
-            save_conversation(token, user_id, message, answer)
-
-            memory_triggers = (
-                "মনে রাখ", "মনে রেখো", "মনে রাখবে",
-                "আমার নাম", "আমার পছন্দ", "আমার লক্ষ্য",
-                "আমি থাকি", "আমি চাই তুমি", "ভবিষ্যতে"
-            )
-            if any(trigger in message for trigger in memory_triggers):
-                memory = extract_memory(gemini_key, message)
-            else:
-                memory = None
-            if memory and memory not in memories:
-                save_memory(token, user_id, memory)
-                memories.append(memory)
-                print("(Jannat: দরকারি তথ্য মেমোরিতে রেখেছি.)")
-
-            history.extend([
-                {"role": "user", "parts": [{"text": message}]},
-                {"role": "model", "parts": [{"text": answer}]}
-            ])
-
-            history = history[-10:]
-
-        except urllib.error.HTTPError as error:
-            print("API error:", error.code)
-            print(error.read().decode("utf-8"))
-        except Exception as error:
-            print("Somossa hoyeche:", error)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except urllib.error.HTTPError as error:
-        print("Firebase login/API error:", error.code)
-        print(error.read().decode("utf-8"))
-    except Exception as error:
-        print("Somossa hoyeche:", error)
 

@@ -25,23 +25,62 @@ function addMessage(text, who) {
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
 
-  const cleanText = text.replace(/\p{Extended_Pictographic}/gu, "").trim();
+  const cleanText = text
+    .replace(/\p{Extended_Pictographic}/gu, "")
+    .trim();
+
   if (!cleanText) return;
 
   speechSynthesis.cancel();
 
+  const isBangla = /[\u0980-\u09FF]/.test(cleanText);
+  const language = isBangla ? "bn" : "en";
+  const languageTag = isBangla ? "bn-BD" : "en-US";
+
   const voiceText = new SpeechSynthesisUtterance(cleanText);
-  voiceText.lang = "bn-BD";
-  voiceText.rate = 0.9;
-  voiceText.pitch = 1.1;
+  voiceText.lang = languageTag;
+  voiceText.rate = 0.84;
+  voiceText.pitch = 1.12;
 
-  const voices = speechSynthesis.getVoices();
-  const bengaliVoice = voices.find(v => /^bn(-|_)/i.test(v.lang));
-  if (bengaliVoice) voiceText.voice = bengaliVoice;
+  function selectVoice() {
+    const voices = speechSynthesis.getVoices();
+    const matchingVoices = voices.filter(v =>
+      v.lang && v.lang.toLowerCase().startsWith(language)
+    );
 
-  speechSynthesis.speak(voiceText);
+    const femaleVoice = matchingVoices.find(v =>
+      /(female|woman|zira|samantha|susan|karen|victoria|aria|jenny)/i.test(v.name)
+    );
+
+    const selectedVoice =
+      femaleVoice ||
+      matchingVoices.find(v => v.default) ||
+      matchingVoices[0];
+
+    if (selectedVoice) {
+      voiceText.voice = selectedVoice;
+      voiceText.lang = selectedVoice.lang || languageTag;
+    }
+
+    speechSynthesis.speak(voiceText);
+  }
+
+  if (speechSynthesis.getVoices().length) {
+    selectVoice();
+  } else {
+    speechSynthesis.addEventListener(
+      "voiceschanged",
+      function onVoicesChanged() {
+        speechSynthesis.removeEventListener(
+          "voiceschanged",
+          onVoicesChanged
+        );
+        selectVoice();
+      },
+      { once: true }
+    );
+  }
 }
-
 async function sendToJannat(text) {
   if (busy || !text.trim()) return;
 
@@ -79,16 +118,36 @@ async function sendToJannat(text) {
 const SpeechRecognition =
   window.SpeechRecognition || window.webkitSpeechRecognition;
 
+const languageOptions = document.querySelectorAll(".language-option");
+let selectedLanguage = "bn-BD";
+
+languageOptions.forEach(option => {
+  option.addEventListener("click", () => {
+    selectedLanguage = option.dataset.lang;
+
+    languageOptions.forEach(item => {
+      item.classList.toggle("active", item === option);
+    });
+
+    messageBox.textContent =
+      selectedLanguage === "bn-BD"
+        ? "বাংলা ভাষা নির্বাচিত হয়েছে।"
+        : "English language selected.";
+  });
+});
+
 if (SpeechRecognition) {
   const recognition = new SpeechRecognition();
-  recognition.lang = "bn-BD";
   recognition.continuous = false;
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
 
   recognition.onstart = () => {
     micButton.textContent = "🔴";
-    messageBox.textContent = "বলতে থাকো, আমি শুনছি…";
+    messageBox.textContent =
+      selectedLanguage === "bn-BD"
+        ? "বলতে থাকো, আমি শুনছি…"
+        : "Speak now, I'm listening…";
   };
 
   recognition.onresult = event => {
@@ -107,7 +166,9 @@ if (SpeechRecognition) {
 
   micButton.addEventListener("click", () => {
     if (busy) return;
+
     try {
+      recognition.lang = selectedLanguage;
       recognition.start();
     } catch (error) {
       messageBox.textContent = "একটু অপেক্ষা করে আবার চাপ দাও।";
@@ -120,3 +181,73 @@ if (SpeechRecognition) {
       "এই ব্রাউজারে ভয়েস সুবিধা নেই। Chrome ব্যবহার করো।";
   });
 }
+// JANNAT FIRST-RUN SETUP
+const setupPanel = document.getElementById("setup-panel");
+const setupResult = document.getElementById("setup-result");
+
+async function checkSetup() {
+  try {
+    const response = await fetch("/api/status");
+    const status = await response.json();
+
+    setupPanel.style.display =
+      status.gemini_configured && status.firebase_configured
+        ? "none" : "block";
+  } catch (error) {
+    setupPanel.style.display = "block";
+    setupResult.textContent = "সার্ভারের সঙ্গে সংযোগ হচ্ছে না।";
+  }
+}
+
+document.getElementById("save-gemini").addEventListener("click", async () => {
+  const key = document.getElementById("gemini-key").value.trim();
+  setupResult.textContent = "Gemini Key সংরক্ষণ হচ্ছে...";
+
+  try {
+    const response = await fetch("/api/setup/gemini", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({api_key: key})
+    });
+    const data = await response.json();
+
+    if (!response.ok) throw new Error(data.error || "সংরক্ষণ করা যায়নি।");
+
+    document.getElementById("gemini-key").value = "";
+    setupResult.textContent = "Gemini Key সংরক্ষিত হয়েছে।";
+    checkSetup();
+  } catch (error) {
+    setupResult.textContent = error.message;
+  }
+});
+
+document.getElementById("firebase-login").addEventListener("click", async () => {
+  const apiKey = document.getElementById("firebase-key").value.trim();
+  const email = document.getElementById("firebase-email").value.trim();
+  const password = document.getElementById("firebase-password").value;
+
+  setupResult.textContent = "Firebase Login হচ্ছে...";
+
+  try {
+    const response = await fetch("/api/setup/firebase", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        api_key: apiKey,
+        email: email,
+        password: password
+      })
+    });
+    const data = await response.json();
+
+    if (!response.ok) throw new Error(data.error || "Login সফল হয়নি।");
+
+    document.getElementById("firebase-password").value = "";
+    setupResult.textContent = "Firebase Login সফল হয়েছে।";
+    checkSetup();
+  } catch (error) {
+    setupResult.textContent = error.message;
+  }
+});
+
+checkSetup();
