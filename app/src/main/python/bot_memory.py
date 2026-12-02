@@ -4,9 +4,29 @@ import json
 import uuid
 import urllib.request
 import urllib.error
+from datetime import datetime, timezone, timedelta
 
 PROJECT_ID = "jannat-ai-memory"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+BANGLADESH_TZ = timezone(timedelta(hours=6))
+
+
+def conversation_date(timestamp_ms):
+    """Convert a Firestore millisecond timestamp to Bangladesh local date."""
+    try:
+        moment = datetime.fromtimestamp(
+            int(timestamp_ms) / 1000,
+            tz=timezone.utc
+        ).astimezone(BANGLADESH_TZ)
+        return moment.strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError):
+        return "unknown"
+
+
+def get_today_date():
+    return datetime.now(BANGLADESH_TZ).strftime("%Y-%m-%d")
 
 
 def request_json(url, data=None, token=None):
@@ -99,7 +119,53 @@ def read_history(token, user_id):
     return history[-20:]
 
 
-def search_history(token, user_id, message, limit=4):
+
+def read_today_history(token, user_id, limit=10):
+    """Read only today's conversations using Bangladesh local date."""
+    url = (
+        "https://firestore.googleapis.com/v1/projects/"
+        + PROJECT_ID
+        + "/databases/(default)/documents/users/"
+        + user_id
+        + "/chat_history?pageSize=100&orderBy=createdAt%20desc"
+    )
+
+    try:
+        result = request_json(url, token=token)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return []
+        raise
+
+    today = get_today_date()
+    today_docs = []
+
+    for doc in result.get("documents", []):
+        fields = doc.get("fields", {})
+        timestamp = fields.get("createdAt", {}).get("integerValue", "0")
+
+        if conversation_date(timestamp) == today:
+            today_docs.append(fields)
+
+    history = []
+    for fields in reversed(today_docs[:limit]):
+        user_message = fields.get("userMessage", {}).get("stringValue", "")
+        answer = fields.get("answer", {}).get("stringValue", "")
+
+        if user_message:
+            history.append({
+                "role": "user",
+                "parts": [{"text": user_message}]
+            })
+        if answer:
+            history.append({
+                "role": "model",
+                "parts": [{"text": answer}]
+            })
+
+    return history
+
+def search_history(token, user_id, message, limit=4, exclude_today=False):
     import re
 
     stop_words = {
@@ -143,11 +209,18 @@ def search_history(token, user_id, message, limit=4):
         fields = doc.get("fields", {})
         user_text = fields.get("userMessage", {}).get("stringValue", "")
         answer = fields.get("answer", {}).get("stringValue", "")
-        score = len(query_words & words(user_text + " " + answer))
-        if score:
+        try:
             timestamp = int(
                 fields.get("createdAt", {}).get("integerValue", "0")
             )
+        except (TypeError, ValueError, OverflowError):
+            timestamp = 0
+
+        if exclude_today and conversation_date(timestamp) == get_today_date():
+            continue
+
+        score = len(query_words & words(user_text + " " + answer))
+        if score:
             ranked.append((score, timestamp, user_text, answer))
 
     ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
@@ -188,7 +261,24 @@ def save_conversation(token, user_id, message, answer):
     request_json(url, payload, token)
 
 
-def ask_gemini(api_key, memories, history, message, related_history=None):
+def detect_emotion(message):
+    text = str(message).lower()
+
+    groups = {
+        "concerned": ["মন খারাপ", "কষ্ট হচ্ছে", "ভয় লাগছে", "চিন্তায় আছি", "একাকী", "সমস্যায় পড়েছি"],
+        "frustrated": ["রাগ হচ্ছে", "বিরক্ত", "ভালো লাগছে না", "ধুর", "রাগ করো"],
+        "happy": ["খুশি", "ভালো লাগছে", "দারুণ", "চমৎকার", "সুন্দর হয়েছে", "ধন্যবাদ"],
+        "playful": ["মজা করছ", "দুষ্টুমি", "হাহা", "হাসি পাচ্ছে", "পাগল"]
+    }
+
+    for emotion, keywords in groups.items():
+        if any(word in text for word in keywords):
+            return emotion
+
+    return "neutral"
+
+
+def ask_gemini(api_key, memories, history, message, related_history=None, emotion='neutral'):
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         + GEMINI_MODEL
@@ -202,8 +292,12 @@ def ask_gemini(api_key, memories, history, message, related_history=None):
         "Be warm, caring, cheerful, and fond of harmless jokes and friendly banter. "
         "Sometimes show mild, playful sulking, but quickly return to your normal friendly tone. "
         "Keep this personality consistent across conversations. "
+        "Current date in Bangladesh (UTC+6): " + get_today_date() + ". "
         "Use saved memories when relevant. Use retrieved old conversations as evidence when answering questions about the past. Clearly distinguish retrieved facts from guesses, and say you cannot find the information when it is absent. Never invent past conversations or claim unsupported memories. " 
-        "Never ask the user to reveal passwords, API keys, or authentication tokens."
+        "Never ask the user to reveal passwords, API keys, or authentication tokens. "
+        "Do not claim to have real human feelings or create emotional dependency. "
+        "Current conversational tone: " + str(emotion) + ". "
+        "Match this tone naturally while staying respectful and helpful."
     )
 
     memory_text = "\n".join("- " + m for m in memories)

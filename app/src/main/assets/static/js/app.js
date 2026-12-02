@@ -22,7 +22,7 @@ function addMessage(text, who) {
   return item;
 }
 
-function speak(text) {
+function speak(text, emotion = 'neutral') {
   if (!("speechSynthesis" in window)) return;
 
   const cleanText = text
@@ -39,8 +39,17 @@ function speak(text) {
 
   const voiceText = new SpeechSynthesisUtterance(cleanText);
   voiceText.lang = languageTag;
-  voiceText.rate = 0.84;
-  voiceText.pitch = 1.12;
+  const voiceStyles = {
+    happy:      { rate: 0.88, pitch: 1.16 },
+    playful:    { rate: 0.90, pitch: 1.18 },
+    concerned:  { rate: 0.80, pitch: 1.08 },
+    frustrated: { rate: 0.82, pitch: 1.08 },
+    neutral:    { rate: 0.84, pitch: 1.12 }
+  };
+
+  const style = voiceStyles[emotion] || voiceStyles.neutral;
+  voiceText.rate = style.rate;
+  voiceText.pitch = style.pitch;
 
   function selectVoice() {
     const voices = speechSynthesis.getVoices();
@@ -105,7 +114,7 @@ async function sendToJannat(text) {
 
     waiting.textContent = "জান্নাত: " + data.answer;
     messageBox.textContent = "জান্নাত তোমাকে উত্তর দিয়েছে ❤️";
-    speak(data.answer);
+    speak(data.answer, data.emotion);
 
   } catch (error) {
     waiting.textContent = "সমস্যা: " + error.message;

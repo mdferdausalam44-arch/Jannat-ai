@@ -323,13 +323,17 @@ def chat():
         t1 = time.perf_counter()
         memories = brain.read_memories(token, user_id)
         t2 = time.perf_counter()
-        history = brain.read_history(token, user_id)
+        history = brain.read_today_history(token, user_id)
         t3 = time.perf_counter()
-        related = brain.search_history(token, user_id, message)
+        related = brain.search_history(
+            token, user_id, message, exclude_today=True
+        )
         t4 = time.perf_counter()
 
+        emotion = brain.detect_emotion(message)
+
         answer = brain.ask_gemini(
-            GEMINI_KEY, memories, history, message, related
+            GEMINI_KEY, memories, history, message, related, emotion
         )
         t5 = time.perf_counter()
 
@@ -366,7 +370,7 @@ def chat():
             ),
             flush=True
         )
-        return jsonify(answer=answer)
+        return jsonify(answer=answer, emotion=emotion)
 
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")
