@@ -118,6 +118,24 @@ async function sendToJannat(text) {
 const SpeechRecognition =
   window.SpeechRecognition || window.webkitSpeechRecognition;
 
+const languageOptions = document.querySelectorAll(".language-option");
+let selectedLanguage = "bn-BD";
+
+languageOptions.forEach(option => {
+  option.addEventListener("click", () => {
+    selectedLanguage = option.dataset.lang;
+
+    languageOptions.forEach(item => {
+      item.classList.toggle("active", item === option);
+    });
+
+    messageBox.textContent =
+      selectedLanguage === "bn-BD"
+        ? "বাংলা ভাষা নির্বাচিত হয়েছে।"
+        : "English language selected.";
+  });
+});
+
 let nativeListening = false;
 
 window.JannatVoiceCallbacks = {
