@@ -25,6 +25,8 @@ public class MainActivity extends Activity {
     private WebView webView;
     private PermissionRequest pendingRequest;
     private static final int MIC_PERMISSION_CODE = 101;
+    private static final int NATIVE_MIC_PERMISSION_CODE = 102;
+    private NativeVoiceBridge nativeVoiceBridge;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService startupExecutor;
     private volatile boolean activityDestroyed = false;
@@ -36,6 +38,8 @@ public class MainActivity extends Activity {
         webView = new WebView(this);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
+        nativeVoiceBridge = new NativeVoiceBridge(this, webView);
+        webView.addJavascriptInterface(nativeVoiceBridge, "JannatNativeVoice");
         webView.setWebViewClient(new WebViewClient());
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -151,9 +155,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    public void requestNativeMicPermission() {
+        if (activityDestroyed) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            if (nativeVoiceBridge != null) {
+                nativeVoiceBridge.onMicrophonePermissionResult(true);
+            }
+            return;
+        }
+        requestPermissions(
+                new String[]{Manifest.permission.RECORD_AUDIO},
+                NATIVE_MIC_PERMISSION_CODE
+        );
+    }
+
     @Override
     protected void onDestroy() {
         activityDestroyed = true;
+        if (nativeVoiceBridge != null) {
+            nativeVoiceBridge.shutdown();
+            nativeVoiceBridge = null;
+        }
 
         handler.removeCallbacksAndMessages(null);
 
@@ -185,6 +208,15 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == NATIVE_MIC_PERMISSION_CODE) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (nativeVoiceBridge != null) {
+                nativeVoiceBridge.onMicrophonePermissionResult(granted);
+            }
+            return;
+        }
 
         if (requestCode == MIC_PERMISSION_CODE && pendingRequest != null) {
             if (grantResults.length > 0

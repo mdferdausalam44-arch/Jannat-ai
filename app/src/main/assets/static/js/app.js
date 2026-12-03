@@ -22,23 +22,16 @@ function addMessage(text, who) {
   return item;
 }
 
-function speak(text, emotion = 'neutral') {
-  if (!("speechSynthesis" in window)) return;
-
-  const cleanText = text
+function speak(text, emotion = "neutral") {
+  const cleanText = String(text || "")
     .replace(/\p{Extended_Pictographic}/gu, "")
     .trim();
 
   if (!cleanText) return;
 
-  speechSynthesis.cancel();
-
   const isBangla = /[\u0980-\u09FF]/.test(cleanText);
-  const language = isBangla ? "bn" : "en";
   const languageTag = isBangla ? "bn-BD" : "en-US";
 
-  const voiceText = new SpeechSynthesisUtterance(cleanText);
-  voiceText.lang = languageTag;
   const voiceStyles = {
     happy:      { rate: 0.88, pitch: 1.16 },
     playful:    { rate: 0.90, pitch: 1.18 },
@@ -48,48 +41,46 @@ function speak(text, emotion = 'neutral') {
   };
 
   const style = voiceStyles[emotion] || voiceStyles.neutral;
-  voiceText.rate = style.rate;
-  voiceText.pitch = style.pitch;
 
-  function selectVoice() {
-    const voices = speechSynthesis.getVoices();
-    const matchingVoices = voices.filter(v =>
-      v.lang && v.lang.toLowerCase().startsWith(language)
+  if (window.JannatNativeVoice) {
+    window.JannatNativeVoice.speak(
+      cleanText,
+      languageTag,
+      style.rate,
+      style.pitch
     );
-
-    const femaleVoice = matchingVoices.find(v =>
-      /(female|woman|zira|samantha|susan|karen|victoria|aria|jenny)/i.test(v.name)
-    );
-
-    const selectedVoice =
-      femaleVoice ||
-      matchingVoices.find(v => v.default) ||
-      matchingVoices[0];
-
-    if (selectedVoice) {
-      voiceText.voice = selectedVoice;
-      voiceText.lang = selectedVoice.lang || languageTag;
-    }
-
-    speechSynthesis.speak(voiceText);
+    return;
   }
+
+  if (!("speechSynthesis" in window)) return;
+
+  speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(cleanText);
+  utterance.lang = languageTag;
+  utterance.rate = style.rate;
+  utterance.pitch = style.pitch;
+
+  const selectVoice = () => {
+    const voices = speechSynthesis.getVoices();
+    const matching = voices.filter(v =>
+      v.lang && v.lang.toLowerCase().startsWith(isBangla ? "bn" : "en")
+    );
+    const selected = matching.find(v =>
+      /(female|woman|zira|samantha|susan|karen|victoria|aria|jenny)/i.test(v.name)
+    ) || matching.find(v => v.default) || matching[0];
+
+    if (selected) utterance.voice = selected;
+    speechSynthesis.speak(utterance);
+  };
 
   if (speechSynthesis.getVoices().length) {
     selectVoice();
   } else {
-    speechSynthesis.addEventListener(
-      "voiceschanged",
-      function onVoicesChanged() {
-        speechSynthesis.removeEventListener(
-          "voiceschanged",
-          onVoicesChanged
-        );
-        selectVoice();
-      },
-      { once: true }
-    );
+    speechSynthesis.addEventListener("voiceschanged", selectVoice, { once: true });
   }
 }
+
 async function sendToJannat(text) {
   if (busy || !text.trim()) return;
 
@@ -127,25 +118,65 @@ async function sendToJannat(text) {
 const SpeechRecognition =
   window.SpeechRecognition || window.webkitSpeechRecognition;
 
-const languageOptions = document.querySelectorAll(".language-option");
-let selectedLanguage = "bn-BD";
+let nativeListening = false;
 
-languageOptions.forEach(option => {
-  option.addEventListener("click", () => {
-    selectedLanguage = option.dataset.lang;
+window.JannatVoiceCallbacks = {
+  onStatus(status) {
+    if (status === "listening" || status === "hearing") {
+      nativeListening = true;
+      micButton.textContent = "🔴";
+      messageBox.textContent =
+        selectedLanguage === "bn-BD"
+          ? "বলতে থাকো, আমি শুনছি…"
+          : "Speak now, I'm listening…";
+    } else if (status === "processing") {
+      nativeListening = false;
+      micButton.textContent = "🎙";
+      messageBox.textContent =
+        selectedLanguage === "bn-BD"
+          ? "তোমার কথা বুঝতে চেষ্টা করছি…"
+          : "Processing your speech…";
+    }
+  },
 
-    languageOptions.forEach(item => {
-      item.classList.toggle("active", item === option);
-    });
+  onResult(text) {
+    nativeListening = false;
+    micButton.textContent = "🎙";
+    if (text && text.trim()) sendToJannat(text.trim());
+  },
 
-    messageBox.textContent =
-      selectedLanguage === "bn-BD"
-        ? "বাংলা ভাষা নির্বাচিত হয়েছে।"
-        : "English language selected.";
+  onError(error) {
+    nativeListening = false;
+    micButton.textContent = "🎙";
+    const messages = {
+      recognition_unavailable: "এই ফোনে Speech Recognition সুবিধা পাওয়া যায়নি।",
+      microphone_permission_denied: "মাইক্রোফোন ব্যবহারের অনুমতি প্রয়োজন।",
+      no_speech_result: "কোনো কথা শনাক্ত হয়নি। আবার চেষ্টা করো।",
+      tts_language_unavailable: "এই ভাষার ভয়েস ফোনে পাওয়া যাচ্ছে না।"
+    };
+    messageBox.textContent = messages[error] ||
+      ("ভয়েসে সমস্যা: " + error);
+  }
+};
+
+if (window.JannatNativeVoice) {
+  micButton.addEventListener("click", () => {
+    if (busy) return;
+
+    if (nativeListening) {
+      window.JannatNativeVoice.stopListening();
+      nativeListening = false;
+      micButton.textContent = "🎙";
+      return;
+    }
+
+    try {
+      window.JannatNativeVoice.startListening(selectedLanguage);
+    } catch (error) {
+      messageBox.textContent = "মাইক্রোফোন চালু করা যায়নি।";
+    }
   });
-});
-
-if (SpeechRecognition) {
+} else if (SpeechRecognition) {
   const recognition = new SpeechRecognition();
   recognition.continuous = false;
   recognition.interimResults = false;
@@ -165,8 +196,7 @@ if (SpeechRecognition) {
   };
 
   recognition.onerror = event => {
-    messageBox.textContent =
-      "মাইক্রোফোনে সমস্যা: " + event.error;
+    messageBox.textContent = "মাইক্রোফোনে সমস্যা: " + event.error;
   };
 
   recognition.onend = () => {
@@ -175,7 +205,6 @@ if (SpeechRecognition) {
 
   micButton.addEventListener("click", () => {
     if (busy) return;
-
     try {
       recognition.lang = selectedLanguage;
       recognition.start();
@@ -183,13 +212,12 @@ if (SpeechRecognition) {
       messageBox.textContent = "একটু অপেক্ষা করে আবার চাপ দাও।";
     }
   });
-
 } else {
   micButton.addEventListener("click", () => {
-    messageBox.textContent =
-      "এই ব্রাউজারে ভয়েস সুবিধা নেই। Chrome ব্যবহার করো।";
+    messageBox.textContent = "এই ডিভাইসে ভয়েস সুবিধা পাওয়া যাচ্ছে না।";
   });
 }
+
 // JANNAT FIRST-RUN SETUP
 const setupPanel = document.getElementById("setup-panel");
 const setupResult = document.getElementById("setup-result");
