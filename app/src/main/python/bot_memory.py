@@ -325,7 +325,7 @@ def ask_gemini(api_key, memories, history, message, related_history=None, emotio
     })
 
     payload = {
-        "system_instruction": {
+        "systemInstruction": {
             "parts": [{"text": system_text}]
         },
         "contents": contents
