@@ -1,9 +1,10 @@
 package com.example.jannatai;
 
 import android.app.Notification;
+import androidx.core.app.NotificationCompat;
 import android.app.KeyguardManager;
 import android.speech.tts.TextToSpeech;
-import android.app.Person;
+import androidx.core.app.Person;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
@@ -136,8 +137,8 @@ public class JannatNotificationListener extends NotificationListenerService {
         if (notification == null || Build.VERSION.SDK_INT < 28) return null;
 
         try {
-            Notification.MessagingStyle style =
-                    Notification.MessagingStyle.extractMessagingStyleFromNotification(notification);
+            NotificationCompat.MessagingStyle style =
+                    NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification);
             if (style == null) return null;
 
             // Require the conversation's own-user identity to reject self-authored messages.
@@ -151,15 +152,15 @@ public class JannatNotificationListener extends NotificationListenerService {
                     normalizePhoneNumber(userUri.getSchemeSpecificPart());
             if (userNumber.isEmpty()) return null;
 
-            List<Notification.MessagingStyle.Message> messages = style.getMessages();
+            List<NotificationCompat.MessagingStyle.Message> messages = style.getMessages();
             if (messages == null || messages.isEmpty()) return null;
 
             // Check only the newest message; never fall back to an older sender.
-            Notification.MessagingStyle.Message latest =
+            NotificationCompat.MessagingStyle.Message latest =
                     messages.get(messages.size() - 1);
             if (latest == null) return null;
 
-            Person sender = latest.getSenderPerson();
+            Person sender = latest.getPerson();
             if (sender == null || sender.getUri() == null) return null;
 
             Uri senderUri = Uri.parse(sender.getUri());
@@ -185,18 +186,18 @@ public class JannatNotificationListener extends NotificationListenerService {
         if (notification == null || expectedSender == null) return null;
 
         try {
-            Notification.MessagingStyle style =
-                    Notification.MessagingStyle.extractMessagingStyleFromNotification(notification);
+            NotificationCompat.MessagingStyle style =
+                    NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification);
             if (style == null) return null;
 
-            List<Notification.MessagingStyle.Message> messages = style.getMessages();
+            List<NotificationCompat.MessagingStyle.Message> messages = style.getMessages();
             if (messages == null || messages.isEmpty()) return null;
 
-            Notification.MessagingStyle.Message latest =
+            NotificationCompat.MessagingStyle.Message latest =
                     messages.get(messages.size() - 1);
             if (latest == null || latest.getText() == null) return null;
 
-            Person sender = latest.getSenderPerson();
+            Person sender = latest.getPerson();
             if (sender == null || sender.getUri() == null) return null;
 
             Uri senderUri = Uri.parse(sender.getUri());
