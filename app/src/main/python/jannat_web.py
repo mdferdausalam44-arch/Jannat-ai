@@ -1,6 +1,8 @@
 import os
 import time
+import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import json
 import urllib.parse
 import urllib.request
@@ -24,6 +26,36 @@ def configure_storage(data_dir):
             GEMINI_KEY = json.load(f).get("gemini_api_key", "")
     except (OSError, ValueError):
         GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+
+
+
+def memory_settings_path():
+    return os.path.join(
+        os.path.dirname(SESSION_PATH),
+        "jannat_memory_settings.json"
+    )
+
+
+def is_memory_saving_enabled():
+    try:
+        with open(memory_settings_path(), "r", encoding="utf-8") as f:
+            settings = json.load(f)
+        return settings.get("memory_saving_enabled") is not False
+    except (OSError, ValueError, TypeError):
+        return True
+
+
+def save_memory_saving_setting(enabled):
+    path = memory_settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp_path = path + ".tmp"
+
+    with open(temp_path, "w", encoding="utf-8") as f:
+        json.dump({"memory_saving_enabled": bool(enabled)}, f)
+
+    os.chmod(temp_path, 0o600)
+    os.replace(temp_path, path)
+    os.chmod(path, 0o600)
 
 
 PAGE = r"""
@@ -160,13 +192,36 @@ if('speechSynthesis' in window) speechSynthesis.getVoices();
 </html>
 """
 
+def _write_json_atomic(path, data):
+    directory = os.path.dirname(path) or "."
+    fd, temp_path = tempfile.mkstemp(
+        prefix=".jannat-session-", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
+
+
 def get_firebase_session():
-    with open(SESSION_PATH, "r") as f:
+    with open(SESSION_PATH, "r", encoding="utf-8") as f:
         saved = json.load(f)
+
+    if not isinstance(saved, dict) or not all(
+        isinstance(saved.get(key), str) and saved[key].strip()
+        for key in ("api_key", "refresh_token", "localId")
+    ):
+        raise ValueError("Firebase session is incomplete")
 
     url = (
         "https://securetoken.googleapis.com/v1/token?key="
-        + saved["api_key"]
+        + urllib.parse.quote(saved["api_key"], safe="")
     )
     data = urllib.parse.urlencode({
         "grant_type": "refresh_token",
@@ -180,21 +235,36 @@ def get_firebase_session():
         method="POST"
     )
     with urllib.request.urlopen(req, timeout=30) as response:
-        result = json.loads(response.read().decode())
+        result = json.loads(response.read().decode("utf-8"))
 
-    saved["refresh_token"] = result.get(
-        "refresh_token", saved["refresh_token"]
-    )
-    with open(SESSION_PATH, "w") as f:
-        json.dump(saved, f)
-    os.chmod(SESSION_PATH, 0o600)
+    if not isinstance(result, dict):
+        raise ValueError("Invalid Firebase refresh response")
 
-    return result["id_token"], saved["localId"]
+    refreshed_user_id = result.get("user_id")
+    id_token = result.get("id_token")
+    refreshed_token = result.get("refresh_token")
+
+    if not refreshed_user_id or refreshed_user_id != saved["localId"]:
+        raise ValueError("Firebase UID mismatch during token refresh")
+    if not isinstance(id_token, str) or not id_token.strip():
+        raise ValueError("Firebase refresh returned no ID token")
+    if not isinstance(refreshed_token, str) or not refreshed_token.strip():
+        raise ValueError("Firebase refresh returned no refresh token")
+
+    saved["refresh_token"] = refreshed_token
+    _write_json_atomic(SESSION_PATH, saved)
+
+    return id_token, saved["localId"]
 
 
 @app.route("/")
 def home():
     return send_from_directory(WEB_ROOT, "index.html")
+
+
+@app.route("/jannat-avatar.png")
+def jannat_avatar():
+    return send_from_directory(WEB_ROOT, "jannat-avatar.png")
 
 
 @app.route("/static/<path:filename>")
@@ -282,17 +352,25 @@ def setup_firebase():
         with urllib.request.urlopen(req, timeout=30) as response:
             result = json.loads(response.read().decode("utf-8"))
 
+        if not isinstance(result, dict):
+            raise ValueError("Invalid Firebase login response")
+
+        refresh_token = result.get("refreshToken")
+        local_id = result.get("localId")
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (refresh_token, local_id)
+        ):
+            raise ValueError("Firebase login response is incomplete")
+
         session = {
             "api_key": api_key,
-            "refresh_token": result["refreshToken"],
-            "localId": result["localId"]
+            "refresh_token": refresh_token,
+            "localId": local_id
         }
 
         os.makedirs(os.path.dirname(SESSION_PATH), exist_ok=True)
-        with open(SESSION_PATH, "w", encoding="utf-8") as f:
-            json.dump(session, f)
-
-        os.chmod(SESSION_PATH, 0o600)
+        _write_json_atomic(SESSION_PATH, session)
         return jsonify(success=True)
 
     except urllib.error.HTTPError:
@@ -303,10 +381,103 @@ def setup_firebase():
         return jsonify(error="Firebase-এর সঙ্গে সংযোগ করা যায়নি।"), 502
 
 
+
+@app.route("/api/memories", methods=["GET"])
+def get_saved_memories():
+    try:
+        if not SESSION_PATH or not os.path.isfile(SESSION_PATH):
+            return jsonify(error="আগে Firebase Login করো।"), 401
+
+        token, user_id = get_firebase_session()
+        memories = brain.list_memory_documents(token, user_id)
+        return jsonify(memories=memories)
+
+    except Exception as error:
+        print("MEMORY_LIST_ERROR:", type(error).__name__, flush=True)
+        return jsonify(error="Saved Memory লোড করা যায়নি।"), 502
+
+
+@app.route("/api/memories/<document_id>", methods=["DELETE"])
+def delete_saved_memory(document_id):
+    try:
+        if not SESSION_PATH or not os.path.isfile(SESSION_PATH):
+            return jsonify(error="আগে Firebase Login করো।"), 401
+
+        token, user_id = get_firebase_session()
+        deleted = brain.delete_memory_document(
+            token, user_id, document_id
+        )
+        return jsonify(success=True, deleted=deleted)
+
+    except ValueError:
+        return jsonify(error="Memory ID সঠিক নয়।"), 400
+    except Exception as error:
+        print("MEMORY_DELETE_ERROR:", type(error).__name__, flush=True)
+        return jsonify(error="Memory মুছে ফেলা যায়নি।"), 502
+
+
+@app.route("/api/memories", methods=["DELETE"])
+def delete_all_saved_memories():
+    try:
+        if not SESSION_PATH or not os.path.isfile(SESSION_PATH):
+            return jsonify(error="আগে Firebase Login করো।"), 401
+
+        token, user_id = get_firebase_session()
+        memories = brain.list_memory_documents(token, user_id)
+
+        deleted_count = 0
+        for item in memories:
+            if brain.delete_memory_document(
+                token, user_id, item["id"]
+            ):
+                deleted_count += 1
+
+        return jsonify(success=True, deleted_count=deleted_count)
+
+    except Exception as error:
+        print("MEMORY_DELETE_ALL_ERROR:", type(error).__name__, flush=True)
+        return jsonify(error="সব Memory মুছে ফেলা যায়নি।"), 502
+
+
+@app.route("/api/memory-settings", methods=["GET", "POST"])
+def memory_settings():
+    if request.method == "GET":
+        return jsonify(
+            memory_saving_enabled=is_memory_saving_enabled()
+        )
+
+    data = request.get_json(silent=True) or {}
+    enabled = data.get("memory_saving_enabled")
+
+    if not isinstance(enabled, bool):
+        return jsonify(error="সঠিক Memory Saving সেটিং দাও।"), 400
+
+    try:
+        save_memory_saving_setting(enabled)
+        return jsonify(
+            success=True,
+            memory_saving_enabled=enabled
+        )
+    except Exception as error:
+        print("MEMORY_SETTINGS_ERROR:", type(error).__name__, flush=True)
+        return jsonify(error="Memory Saving সেটিং সংরক্ষণ করা যায়নি।"), 500
+
+
 @app.route("/api/chat", methods=["POST"])
 def chat():
-    message = (request.get_json(silent=True) or {}).get("message", "")
-    message = str(message).strip()
+    if request.content_length and request.content_length > 12 * 1024 * 1024:
+        return jsonify(error="ছবিটি অনেক বড়। ছোট ছবি দিয়ে আবার চেষ্টা করো।"), 413
+
+    payload = request.get_json(silent=True) or {}
+    message = str(payload.get("message", "")).strip()
+    image_data = payload.get("image_data")
+    image_mime_type = payload.get("image_mime_type", "image/jpeg")
+
+    if image_data is not None and not isinstance(image_data, str):
+        return jsonify(error="ছবির তথ্য সঠিক নয়।"), 400
+
+    if image_data and len(image_data) > 11 * 1024 * 1024:
+        return jsonify(error="ছবিটি অনেক বড়। ছোট ছবি দিয়ে আবার চেষ্টা করো।"), 413
 
     if not message:
         return jsonify(error="আগে কিছু বলো বা লেখো।"), 400
@@ -321,19 +492,47 @@ def chat():
         t0 = time.perf_counter()
         token, user_id = get_firebase_session()
         t1 = time.perf_counter()
-        memories = brain.read_memories(token, user_id)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            memory_future = executor.submit(brain.read_memories, token, user_id)
+            context_future = executor.submit(
+                brain.read_chat_context, token, user_id, message
+            )
+
+            try:
+                memories = memory_future.result()
+            except Exception as memory_error:
+                memories = []
+                print(
+                    "MEMORY_READ_WARNING:",
+                    type(memory_error).__name__,
+                    flush=True
+                )
+
+            try:
+                history, related = context_future.result()
+            except Exception as context_error:
+                history, related = [], []
+                print(
+                    "HISTORY_READ_WARNING:",
+                    type(context_error).__name__,
+                    flush=True
+                )
+
         t2 = time.perf_counter()
-        history = brain.read_today_history(token, user_id)
-        t3 = time.perf_counter()
-        related = brain.search_history(
-            token, user_id, message, exclude_today=True
-        )
-        t4 = time.perf_counter()
+        t3 = t2
+        t4 = t2
 
         emotion = brain.detect_emotion(message)
 
         answer = brain.ask_gemini(
-            GEMINI_KEY, memories, history, message, related, emotion
+            GEMINI_KEY,
+            memories,
+            history,
+            message,
+            related,
+            emotion,
+            image_data=image_data,
+            image_mime_type=image_mime_type
         )
         t5 = time.perf_counter()
 
@@ -347,7 +546,10 @@ def chat():
                     "আমার নাম", "আমার পছন্দ", "আমার লক্ষ্য",
                     "আমি থাকি", "আমি চাই তুমি", "ভবিষ্যতে"
                 )
-                if any(trigger in message for trigger in memory_triggers):
+                if (
+                    is_memory_saving_enabled()
+                    and any(trigger in message for trigger in memory_triggers)
+                ):
                     memory = brain.extract_memory(GEMINI_KEY, message)
                     if memory and memory not in memories:
                         brain.save_memory(token, user_id, memory)
@@ -359,25 +561,27 @@ def chat():
                     flush=True
                 )
             except Exception as save_error:
-                print("BACKGROUND_SAVE_ERROR:", repr(save_error), flush=True)
+                print("BACKGROUND_SAVE_ERROR:", type(save_error).__name__, flush=True)
 
         threading.Thread(target=save_in_background).start()
 
         print(
-            "TIMING session={:.2f}s memories={:.2f}s history={:.2f}s "
-            "search={:.2f}s gemini={:.2f}s response_total={:.2f}s".format(
-                t1-t0, t2-t1, t3-t2, t4-t3, t5-t4, t5-t0
+            "TIMING session={:.2f}s context_reads={:.2f}s "
+            "gemini={:.2f}s response_total={:.2f}s".format(
+                t1-t0, t2-t1, t5-t2, t5-t0
             ),
             flush=True
         )
-        return jsonify(answer=answer, emotion=emotion)
+        assistant_tone = brain.detect_response_tone(message, answer, emotion)
+        return jsonify(
+            answer=answer,
+            emotion=emotion,
+            assistant_tone=assistant_tone
+        )
 
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")
-        print("HTTP error:", e.code, detail)
+        print("HTTP_ERROR_STATUS:", e.code, flush=True)
         return jsonify(error="সার্ভারে সমস্যা হয়েছে (HTTP {}).".format(e.code)), 500
     except Exception as e:
-        import traceback
-        print("Jannat error:", repr(e), flush=True)
-        traceback.print_exc()
+        print("JANNAT_CHAT_ERROR:", type(e).__name__, flush=True)
         return jsonify(error="দুঃখিত, Jannat-এর সার্ভারে সমস্যা হয়েছে। সেটআপ পরীক্ষা করে আবার চেষ্টা করো।"), 500

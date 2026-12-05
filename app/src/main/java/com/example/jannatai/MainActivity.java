@@ -1,7 +1,9 @@
 package com.example.jannatai;
 
 import android.Manifest;
+import android.net.Uri;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -10,6 +12,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
 import android.widget.Toast;
 
 import com.chaquo.python.android.AndroidPlatform;
@@ -22,11 +25,24 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
+    private static boolean isTrustedLocalUrl(String value) {
+        try {
+            Uri uri = Uri.parse(value);
+            return "http".equals(uri.getScheme())
+                    && "127.0.0.1".equals(uri.getHost())
+                    && uri.getPort() == 5001
+                    && uri.getUserInfo() == null;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private WebView webView;
     private PermissionRequest pendingRequest;
     private static final int MIC_PERMISSION_CODE = 101;
     private static final int NATIVE_MIC_PERMISSION_CODE = 102;
     private NativeVoiceBridge nativeVoiceBridge;
+    private NativeActionBridge nativeActionBridge;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService startupExecutor;
     private volatile boolean activityDestroyed = false;
@@ -40,7 +56,22 @@ public class MainActivity extends Activity {
         webView.getSettings().setDomStorageEnabled(true);
         nativeVoiceBridge = new NativeVoiceBridge(this, webView);
         webView.addJavascriptInterface(nativeVoiceBridge, "JannatNativeVoice");
-        webView.setWebViewClient(new WebViewClient());
+        nativeActionBridge = new NativeActionBridge(this, webView);
+        webView.addJavascriptInterface(nativeActionBridge, "JannatNativeAction");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView view, WebResourceRequest request) {
+                return request == null
+                        || !request.isForMainFrame()
+                        || !isTrustedLocalUrl(request.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return !isTrustedLocalUrl(url);
+            }
+        });
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -50,14 +81,15 @@ public class MainActivity extends Activity {
                         request.deny();
                         return;
                     }
-                    boolean audioRequested = false;
-                    for (String resource : request.getResources()) {
-                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
-                            audioRequested = true;
-                        }
-                    }
+                    String[] requestedResources = request.getResources();
+                    boolean audioOnly = requestedResources != null
+                            && requestedResources.length == 1
+                            && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(
+                                    requestedResources[0]);
+                    boolean trustedOrigin = request.getOrigin() != null
+                            && isTrustedLocalUrl(request.getOrigin().toString());
 
-                    if (!audioRequested) {
+                    if (!audioOnly || !trustedOrigin) {
                         request.deny();
                         return;
                     }
@@ -122,7 +154,8 @@ public class MainActivity extends Activity {
     private void copyAssets(String assetPath, File destination) throws Exception {
         String[] requiredFiles = {
                 "index.html",
-                "static/js/app.js"
+                "static/js/app.js",
+                "jannat-avatar.png"
         };
 
         for (String file : requiredFiles) {
@@ -171,8 +204,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (nativeActionBridge != null) {
+            nativeActionBridge.handleActivityResult(requestCode, resultCode, data);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         activityDestroyed = true;
+        if (nativeActionBridge != null) {
+            nativeActionBridge.shutdown();
+            nativeActionBridge = null;
+        }
+
         if (nativeVoiceBridge != null) {
             nativeVoiceBridge.shutdown();
             nativeVoiceBridge = null;
@@ -194,6 +241,8 @@ public class MainActivity extends Activity {
         }
 
         if (webView != null) {
+            webView.removeJavascriptInterface("JannatNativeVoice");
+            webView.removeJavascriptInterface("JannatNativeAction");
             webView.stopLoading();
             webView.setWebChromeClient(null);
             webView.setWebViewClient(null);
@@ -219,15 +268,21 @@ public class MainActivity extends Activity {
         }
 
         if (requestCode == MIC_PERMISSION_CODE && pendingRequest != null) {
-            if (grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                pendingRequest.grant(new String[]{
+            PermissionRequest request = pendingRequest;
+            pendingRequest = null;
+
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean trustedOrigin = request.getOrigin() != null
+                    && isTrustedLocalUrl(request.getOrigin().toString());
+
+            if (granted && trustedOrigin && !activityDestroyed && webView != null) {
+                request.grant(new String[]{
                         PermissionRequest.RESOURCE_AUDIO_CAPTURE
                 });
             } else {
-                pendingRequest.deny();
+                request.deny();
             }
-            pendingRequest = null;
         }
     }
 

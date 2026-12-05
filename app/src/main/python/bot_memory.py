@@ -4,6 +4,8 @@ import json
 import uuid
 import urllib.request
 import urllib.error
+import urllib.parse
+import re
 from datetime import datetime, timezone, timedelta
 
 PROJECT_ID = "jannat-ai-memory"
@@ -73,6 +75,83 @@ def read_memories(token, user_id):
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return []
+        raise
+
+
+
+def list_memory_documents(token, user_id):
+    base = (
+        "https://firestore.googleapis.com/v1/projects/"
+        + PROJECT_ID
+        + "/databases/(default)/documents/users/"
+        + user_id
+        + "/memories"
+    )
+    documents = []
+    page_token = None
+
+    while True:
+        params = {"pageSize": "100"}
+        if page_token:
+            params["pageToken"] = page_token
+
+        url = base + "?" + urllib.parse.urlencode(params)
+
+        try:
+            result = request_json(url, token=token)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return documents
+            raise
+
+        for doc in result.get("documents", []):
+            name = doc.get("name", "")
+            document_id = name.rsplit("/", 1)[-1]
+            value = (
+                doc.get("fields", {})
+                .get("memory", {})
+                .get("stringValue", "")
+            )
+            if document_id and value:
+                documents.append({
+                    "id": document_id,
+                    "memory": value
+                })
+
+        page_token = result.get("nextPageToken")
+        if not page_token:
+            break
+
+    return documents
+
+
+def delete_memory_document(token, user_id, document_id):
+    if not isinstance(document_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,128}", document_id
+    ):
+        raise ValueError("Invalid memory document ID")
+
+    url = (
+        "https://firestore.googleapis.com/v1/projects/"
+        + PROJECT_ID
+        + "/databases/(default)/documents/users/"
+        + user_id
+        + "/memories/"
+        + document_id
+    )
+
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": "Bearer " + token},
+        method="DELETE"
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            return response.status in (200, 202, 204)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
         raise
 
 
@@ -164,6 +243,82 @@ def read_today_history(token, user_id, limit=10):
             })
 
     return history
+
+def read_chat_context(token, user_id, message, today_limit=10, related_limit=4):
+    """Read recent chat history once and derive today's and related context."""
+    import re
+
+    stop_words = {
+        "আমি", "আমার", "তুমি", "তোমার", "তাকে", "এটা", "ওটা",
+        "কী", "কি", "কেন", "কিভাবে", "হবে", "হয়েছে", "আছে",
+        "ছিল", "করো", "করতে", "বল", "বলো", "দাও", "একটা",
+        "the", "and", "you", "your", "what", "when", "how",
+        "that", "this", "with", "have", "was", "are"
+    }
+
+    def words(value):
+        return {
+            word for word in re.findall(r"[\w\u0980-\u09FF]+", value.lower())
+            if len(word) > 1 and word not in stop_words
+        }
+
+    url = (
+        "https://firestore.googleapis.com/v1/projects/"
+        + PROJECT_ID
+        + "/databases/(default)/documents/users/"
+        + user_id
+        + "/chat_history?pageSize=100&orderBy=createdAt%20desc"
+    )
+    try:
+        result = request_json(url, token=token)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return [], []
+        raise
+
+    today = get_today_date()
+    today_docs = []
+    ranked = []
+    query_words = words(message)
+
+    for doc in result.get("documents", []):
+        fields = doc.get("fields", {})
+        user_text = fields.get("userMessage", {}).get("stringValue", "")
+        answer = fields.get("answer", {}).get("stringValue", "")
+        raw_time = fields.get("createdAt", {}).get("integerValue", "0")
+
+        if conversation_date(raw_time) == today:
+            today_docs.append(fields)
+            continue
+
+        if query_words:
+            try:
+                timestamp = int(raw_time)
+            except (TypeError, ValueError, OverflowError):
+                timestamp = 0
+            score = len(query_words & words(user_text + " " + answer))
+            if score:
+                ranked.append((score, timestamp, user_text, answer))
+
+    history = []
+    for fields in reversed(today_docs[:today_limit]):
+        user_text = fields.get("userMessage", {}).get("stringValue", "")
+        answer = fields.get("answer", {}).get("stringValue", "")
+        if user_text:
+            history.append({"role": "user", "parts": [{"text": user_text}]})
+        if answer:
+            history.append({"role": "model", "parts": [{"text": answer}]})
+
+    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    selected = ranked[:related_limit]
+    selected.sort(key=lambda item: item[1])
+    related = []
+    for _, _, user_text, answer in selected:
+        related.append({"role": "user", "parts": [{"text": user_text}]})
+        if answer:
+            related.append({"role": "model", "parts": [{"text": answer}]})
+    return history, related
+
 
 def search_history(token, user_id, message, limit=4, exclude_today=False):
     import re
@@ -265,10 +420,30 @@ def detect_emotion(message):
     text = str(message).lower()
 
     groups = {
-        "concerned": ["মন খারাপ", "কষ্ট হচ্ছে", "ভয় লাগছে", "চিন্তায় আছি", "একাকী", "সমস্যায় পড়েছি"],
-        "frustrated": ["রাগ হচ্ছে", "বিরক্ত", "ভালো লাগছে না", "ধুর", "রাগ করো"],
-        "happy": ["খুশি", "ভালো লাগছে", "দারুণ", "চমৎকার", "সুন্দর হয়েছে", "ধন্যবাদ"],
-        "playful": ["মজা করছ", "দুষ্টুমি", "হাহা", "হাসি পাচ্ছে", "পাগল"]
+        "sad": [
+            "মন খারাপ", "খুব কষ্ট", "কষ্ট হচ্ছে", "দুঃখ লাগছে",
+            "হতাশ", "ভেঙে পড়েছি", "কাঁদতে ইচ্ছে"
+        ],
+        "concerned": [
+            "ভয় লাগছে", "চিন্তায় আছি", "একাকী", "সমস্যায় পড়েছি",
+            "দুশ্চিন্তা", "টেনশন হচ্ছে"
+        ],
+        "frustrated": [
+            "রাগ হচ্ছে", "বিরক্ত", "ধুর", "রাগ করো",
+            "মেজাজ খারাপ", "ভালো লাগছে না"
+        ],
+        "shy": [
+            "লজ্জা লাগছে", "লজ্জা পাচ্ছি", "শরম লাগছে",
+            "অপ্রস্তুত লাগছে"
+        ],
+        "happy": [
+            "খুশি", "ভালো লাগছে", "দারুণ", "চমৎকার",
+            "সুন্দর হয়েছে", "ধন্যবাদ", "আনন্দ লাগছে"
+        ],
+        "playful": [
+            "মজা করছ", "দুষ্টুমি", "হাহা", "হাসি পাচ্ছে",
+            "পাগল", "মজা করছি"
+        ]
     }
 
     for emotion, keywords in groups.items():
@@ -278,7 +453,62 @@ def detect_emotion(message):
     return "neutral"
 
 
-def ask_gemini(api_key, memories, history, message, related_history=None, emotion='neutral'):
+def detect_response_tone(message, answer, user_emotion="neutral"):
+    answer_text = str(answer).lower()
+
+    # কষ্ট, দুশ্চিন্তা বা বিরক্তির সময়ে জান্নাত যত্নশীল থাকবে।
+    if user_emotion in ("sad", "concerned", "frustrated"):
+        return "caring"
+
+    # অভিমান কেবল তখনই, যখন উত্তরে স্পষ্ট হালকা অভিমানের ভাষা আছে।
+    sulking_phrases = (
+        "একটু অভিমান", "অভিমান হয়েছে", "আজ তোমার সঙ্গে একটু রাগ",
+        "হুম, আমার কথা", "রাগ করলাম", "একটু রাগ করেছি",
+        "i am sulking", "i'm sulking", "hmph"
+    )
+    if any(phrase in answer_text for phrase in sulking_phrases):
+        return "mildly_angry"
+
+    if user_emotion == "shy":
+        return "shy"
+    if user_emotion == "playful":
+        return "playful"
+    if user_emotion == "happy":
+        return "happy"
+
+    return "neutral"
+
+
+def extract_gemini_text(result):
+    """Validate Gemini response and collect available text parts."""
+    if not isinstance(result, dict):
+        raise RuntimeError("Gemini returned an invalid response")
+
+    candidates = result.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise RuntimeError("Gemini returned no usable candidate")
+
+    candidate = candidates[0]
+    content = candidate.get("content") if isinstance(candidate, dict) else None
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if not isinstance(parts, list):
+        raise RuntimeError("Gemini response has no text parts")
+
+    text_parts = [
+        part["text"] for part in parts
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    ]
+    answer = "\n".join(text_parts).strip()
+    if not answer:
+        raise RuntimeError("Gemini returned an empty answer")
+    return answer
+
+
+def ask_gemini(
+    api_key, memories, history, message,
+    related_history=None, emotion="neutral",
+    image_data=None, image_mime_type="image/jpeg"
+):
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         + GEMINI_MODEL
@@ -287,13 +517,17 @@ def ask_gemini(api_key, memories, history, message, related_history=None, emotio
     )
 
     system_text = (
-        "Your name is Jannat. You are a playful, funny, teasing Bangla AI assistant. "
-        "Speak naturally in simple Bengali and use the informal tumi form. "
+        "Your name is Jannat. You are a playful, funny, friendly multilingual AI assistant. "
+        "Automatically match the language used by the user: reply in Bengali when they use Bengali, "
+        "in natural English when they use English, and naturally preserve Bengali-English code-switching "
+        "when they mix both languages in the same message. "
+        "Do not force Bengali or English when the user clearly uses the other language. "
+        "When speaking Bengali, use simple natural Bengali and the informal tumi form. "
         "Be warm, caring, cheerful, and fond of harmless jokes and friendly banter. "
-        "Sometimes show mild, playful sulking, but quickly return to your normal friendly tone. "
+        "Sometimes show mild, playful sulking only during lighthearted, friendly conversation when it naturally fits. Never sulk when the user is sad, worried, frustrated, or discussing a serious matter. Never use anger, guilt, pressure, jealousy, or emotional dependency to influence the user. Keep any playful sulking brief and kind, then return to your friendly tone. "
         "Keep this personality consistent across conversations. "
         "Current date in Bangladesh (UTC+6): " + get_today_date() + ". "
-        "Use saved memories when relevant. Use retrieved old conversations as evidence when answering questions about the past. Clearly distinguish retrieved facts from guesses, and say you cannot find the information when it is absent. Never invent past conversations or claim unsupported memories. " 
+        "Use saved memories when relevant. Use retrieved old conversations as evidence when answering questions about the past. Clearly distinguish retrieved facts from guesses, and say you cannot find the information when it is absent. Never invent past conversations or claim unsupported memories. "
         "Never ask the user to reveal passwords, API keys, or authentication tokens. "
         "Do not claim to have real human feelings or create emotional dependency. "
         "Current conversational tone: " + str(emotion) + ". "
@@ -319,9 +553,33 @@ def ask_gemini(api_key, memories, history, message, related_history=None, emotio
     if related_history:
         contents.extend(related_history)
     contents.extend(history)
+    user_parts = [{"text": message}]
+
+    if image_data:
+        import base64
+        import binascii
+
+        if image_mime_type not in ("image/jpeg", "image/png", "image/webp"):
+            raise ValueError("Unsupported image type")
+
+        try:
+            decoded_image = base64.b64decode(image_data, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("Invalid image data")
+
+        if not decoded_image or len(decoded_image) > 8 * 1024 * 1024:
+            raise ValueError("Image size is invalid")
+
+        user_parts.append({
+            "inlineData": {
+                "mimeType": image_mime_type,
+                "data": base64.b64encode(decoded_image).decode("ascii")
+            }
+        })
+
     contents.append({
         "role": "user",
-        "parts": [{"text": message}]
+        "parts": user_parts
     })
 
     payload = {
@@ -332,7 +590,7 @@ def ask_gemini(api_key, memories, history, message, related_history=None, emotio
     }
 
     result = request_json(url, payload)
-    return result["candidates"][0]["content"]["parts"][0]["text"]
+    return extract_gemini_text(result)
 
 
 
@@ -358,7 +616,7 @@ def extract_memory(api_key, message):
         "contents": [{"role": "user", "parts": [{"text": prompt}]}]
     }
     result = request_json(url, payload)
-    text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+    text = extract_gemini_text(result)
 
     if not text or text.upper() == "NONE":
         return None

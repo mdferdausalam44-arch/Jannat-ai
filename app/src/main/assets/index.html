@@ -71,50 +71,34 @@ body {
 }
 
 .core {
-  width: 230px;
-  height: 230px;
-  margin-top: 65px;
-  border-radius: 50%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background: radial-gradient(
-    circle,
-    #1b777d,
-    #103b4a 50%,
-    #07151f 75%
-  );
+  width: min(88vw, 360px);
+  aspect-ratio: 1214 / 1296;
+  height: auto;
+  margin-top: 25px;
+  border-radius: 24px;
+  display: block;
+  overflow: hidden;
+  background: radial-gradient(circle, #103b4a, #07151f 75%);
   border: 2px solid #48e7db;
-  box-shadow:
-    0 0 25px #16cbbd,
-    0 0 65px #087d8b,
-    inset 0 0 35px #43e7db;
+  box-shadow: 0 0 25px #16cbbd, 0 0 65px #087d8b;
   animation: pulse 3s infinite ease-in-out;
 }
 
-.core-inner {
-  width: 155px;
-  height: 155px;
-  border-radius: 50%;
-  border: 2px solid #8cfff5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 25px #50f5e5;
-  color: white;
-  font-size: 29px;
-  font-weight: bold;
-  letter-spacing: 3px;
+.core-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 22px;
 }
 
 @keyframes pulse {
   0%, 100% {
-    transform: scale(1);
     box-shadow: 0 0 25px #16cbbd,
                 0 0 65px #087d8b;
   }
   50% {
-    transform: scale(1.05);
     box-shadow: 0 0 40px #16cbbd,
                 0 0 90px #087d8b;
   }
@@ -127,42 +111,223 @@ body {
   text-align: center;
 }
 
+.mic-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 17px;
+  margin-top: 22px;
+  min-height: 80px;
+}
+
+.mic-stage .mic {
+  margin-top: 0;
+  flex: 0 0 75px;
+}
+
+.mic-equalizer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 27px;
+  height: 54px;
+  opacity: .42;
+}
+
+.mic-equalizer i {
+  display: block;
+  width: 4px;
+  height: 9px;
+  border-radius: 5px;
+  background: linear-gradient(to top, #168eae, #65fff0);
+  box-shadow: 0 0 8px #16cbbd;
+  transform: scaleY(.65);
+}
+
+body[data-jannat-state="listening"] .mic-equalizer,
+body[data-jannat-state="speaking"] .mic-equalizer {
+  opacity: 1;
+}
+
+body[data-jannat-state="listening"] .mic-equalizer i {
+  animation: equalizerListen .75s ease-in-out infinite alternate;
+}
+
+body[data-jannat-state="speaking"] .mic-equalizer i {
+  animation: equalizerSpeak .42s ease-in-out infinite alternate;
+}
+
+.mic-equalizer i:nth-child(2) {
+  animation-delay: .14s !important;
+}
+
+.mic-equalizer i:nth-child(3) {
+  animation-delay: .28s !important;
+}
+
+@keyframes equalizerListen {
+  from { transform: scaleY(.35); }
+  to { transform: scaleY(2.5); }
+}
+
+@keyframes equalizerSpeak {
+  from { transform: scaleY(.25); }
+  to { transform: scaleY(3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic-equalizer i {
+    animation: none !important;
+  }
+}
+
 .mic {
+  position: relative;
+  isolation: isolate;
   width: 75px;
   height: 75px;
-  margin-top: 15px;
+  margin-top: 22px;
   border-radius: 50%;
   border: 2px solid #4de9db;
-  background: #102d35;
+  background: radial-gradient(circle, #174653, #081b25);
   color: #65fff0;
   font-size: 30px;
-  box-shadow: 0 0 25px #16bcb2;
+  box-shadow: 0 0 22px #16bcb2;
+  cursor: pointer;
+  animation: micIdle 2.4s ease-in-out infinite;
+}
+
+.mic::before,
+.mic::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -8px;
+  border: 2px solid #36e9dc;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mic::after {
+  inset: -15px;
+  border-color: #168eae;
+}
+
+@keyframes micIdle {
+  0%, 100% { box-shadow: 0 0 16px #16bcb2; }
+  50% { box-shadow: 0 0 30px #16cbbd, 0 0 48px #087d8b; }
+}
+
+@keyframes micListening {
+  0% { transform: scale(1); opacity: .8; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+
+@keyframes micSpeaking {
+  0%, 100% { transform: scale(1); opacity: .35; }
+  50% { transform: scale(1.18); opacity: 1; }
+}
+
+@keyframes micProcessing {
+  to { transform: rotate(360deg); }
+}
+
+body[data-jannat-state="listening"] .mic {
+  animation: micSpeaking .65s ease-in-out infinite;
+  background: radial-gradient(circle, #176a72, #081b25);
+}
+
+body[data-jannat-state="listening"] .mic::before,
+body[data-jannat-state="listening"] .mic::after {
+  animation: micListening 1.5s ease-out infinite;
+}
+
+body[data-jannat-state="listening"] .mic::after {
+  animation-delay: .7s;
+}
+
+body[data-jannat-state="speaking"] .mic {
+  animation: micSpeaking .42s ease-in-out infinite;
+  box-shadow: 0 0 30px #16cbbd, 0 0 55px #087d8b;
+}
+
+body[data-jannat-state="speaking"] .mic::before,
+body[data-jannat-state="speaking"] .mic::after {
+  opacity: .8;
+  animation: micSpeaking .55s ease-in-out infinite;
+}
+
+body[data-jannat-state="speaking"] .mic::after {
+  animation-delay: .25s;
+}
+
+body[data-jannat-state="processing"] .mic::before {
+  opacity: .9;
+  border-top-color: transparent;
+  animation: micProcessing 1.2s linear infinite;
 }
 
 .mic:active {
   transform: scale(0.92);
 }
 
-.language-picker {
-  display: flex;
-  gap: 12px;
-  margin-top: 14px;
+@media (prefers-reduced-motion: reduce) {
+  .mic,
+  .mic::before,
+  .mic::after {
+    animation: none !important;
+  }
 }
 
-.language-option {
-  padding: 8px 20px;
+
+/* JANNAT QUICK ACTIONS */
+.action-panel {
+  width: 100%;
+  max-width: 500px;
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.action-btn {
+  min-height: 46px;
+  padding: 10px 8px;
   border: 1px solid #31515a;
-  border-radius: 20px;
+  border-radius: 12px;
   background: #10202a;
-  color: #9bb8bf;
+  color: #9bbbc2;
   font-size: 14px;
 }
-
-.language-option.active {
+.action-btn:active {
   border-color: #4de9db;
   background: #12343b;
   color: #65fff0;
-  box-shadow: 0 0 10px #16bcb255;
+}
+.action-fields {
+  width: 100%;
+  max-width: 500px;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.action-fields input,
+.action-fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px;
+  border: 1px solid #31515a;
+  border-radius: 9px;
+  background: #102d35;
+  color: white;
+  font: inherit;
+}
+.selected-contact {
+  color: #65fff0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .footer {
@@ -204,6 +369,54 @@ body {
 .setup-panel h3 { color: #65fff0; margin-bottom: 14px; }
 .setup-panel label { color: #9bbbc2; font-size: 13px; }
 #setup-result { color: #65fff0; margin-top: 12px; }
+.memory-control { margin-top:18px; padding-top:14px; border-top:1px solid #31515a; }
+.memory-control h4 { color:#65fff0; margin:0 0 10px; }
+.memory-control .memory-toggle { display:flex; align-items:center; gap:9px; margin:8px 0; }
+.memory-control .memory-toggle input { width:auto; margin:0; accent-color:#4de9db; }
+#memory-list { margin-top:10px; }
+.memory-entry { padding:10px; margin-top:8px; border:1px solid #31515a; border-radius:9px; color:#c4d9dc; overflow-wrap:anywhere; font-size:13px; }
+.memory-entry button { margin-top:8px; }
+.memory-note { color:#9bbbc2; font-size:12px; margin-top:10px; }
+
+
+
+.options-menu {
+  width: 100%;
+  max-width: 500px;
+  margin-top: 24px;
+  border: 1px solid #24515d;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #102631, #08141e);
+  box-shadow: 0 8px 28px #00cfc022;
+  overflow: hidden;
+}
+.options-menu summary {
+  list-style: none;
+  cursor: pointer;
+  text-align: center;
+  padding: 15px 18px;
+  color: #8efff3;
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+.options-menu summary::-webkit-details-marker { display: none; }
+.options-menu[open] summary {
+  border-bottom: 1px solid #24515d;
+  background: #12343b;
+}
+.options-menu .action-panel {
+  padding: 14px 12px 8px;
+  margin-top: 0;
+}
+.options-menu .action-fields {
+  padding: 0 12px 14px;
+  margin-top: 8px;
+}
+.options-menu .setup-panel {
+  width: auto;
+  margin: 8px 12px 14px;
+}
 
 </style>
 </head>
@@ -223,20 +436,51 @@ body {
   </div>
 
   <div class="core">
-    <div class="core-inner">JANNAT</div>
+    <img class="core-avatar" src="/jannat-avatar.png" alt="Jannat AI avatar">
   </div>
 
-  <button class="mic">🎙</button>
-
-  <div class="language-picker">
-    <button type="button" class="language-option active" data-lang="bn-BD">বাংলা</button>
-    <button type="button" class="language-option" data-lang="en-US">English</button>
+  <div class="mic-stage">
+    <div class="mic-equalizer" aria-hidden="true">
+      <i></i><i></i><i></i>
+    </div>
+    <button class="mic">🎙</button>
+    <div class="mic-equalizer" aria-hidden="true">
+      <i></i><i></i><i></i>
+    </div>
   </div>
+
 
   <div class="message">
     তোমার কথা শুনতে প্রস্তুত আছি ❤️
   </div>
 
+
+  <details id="all-options" class="options-menu">
+    <summary>☰ সব অপশন</summary>
+
+  <section class="action-panel" aria-label="Quick actions">
+    <button type="button" class="action-btn" id="camera-action">📷 Camera</button>
+    <button type="button" class="action-btn" id="contact-action">👤 Contacts</button>
+    <button type="button" class="action-btn" id="call-action">📞 Call</button>
+    <button type="button" class="action-btn" id="sms-action">✉️ Messages</button>
+    <button type="button" class="action-btn" id="notification-action">🔔 Notification Access</button>
+    <p id="notification-access-status" class="selected-contact" style="grid-column:1/-1">Notification Access: পরীক্ষা করা হচ্ছে…</p>
+    <label for="notification-read-aloud" class="selected-contact" style="grid-column:1/-1;display:flex;align-items:center;gap:10px">
+      <input type="checkbox" id="notification-read-aloud">
+      পরিচিত Contact-এর Notification পড়ে শোনাও (ডিফল্টে বন্ধ)
+    </label>
+    <button type="button" class="action-btn" id="trusted-contact-action">➕ পরিচিত Contact যোগ</button>
+    <button type="button" class="action-btn" id="setup-toggle">⚙️ Settings / Setup</button>
+    <div id="trusted-contacts-status" class="selected-contact" style="grid-column:1/-1">পরিচিত Contact: লোড হচ্ছে…</div>
+  </section>
+
+  <section class="action-fields">
+    <p id="selected-contact" class="selected-contact">কোনো Contact নির্বাচন করা হয়নি</p>
+    <input id="phone-number" type="tel" inputmode="tel"
+           autocomplete="off" placeholder="ফোন নম্বর (নিজে লিখতে পারো)">
+    <textarea id="sms-message" rows="2"
+              placeholder="SMS লিখো (পাঠানোর আগে যাচাই করবে)"></textarea>
+  </section>
 
   <section class="setup-panel" id="setup-panel">
     <h3>JANNAT AI SETUP</h3>
@@ -260,8 +504,34 @@ body {
            autocomplete="new-password" placeholder="Firebase Password">
 
     <button type="button" id="firebase-login">Firebase Login</button>
+
+    <section class="memory-control" aria-label="Memory Control">
+      <h4>Memory Control</h4>
+      <label class="memory-toggle" for="memory-saving-enabled">
+        <input type="checkbox" id="memory-saving-enabled" checked>
+        নতুন Memory সংরক্ষণ চালু রাখো
+      </label>
+      <button type="button" id="memory-refresh">Saved Memory দেখো</button>
+      <div id="memory-list" aria-live="polite">Firebase Login করে Memory লোড করো।</div>
+      <button type="button" id="memory-delete-all">সব Saved Memory মুছো</button>
+      <p class="memory-note">একটি Memory মুছলে অন্য Memory বা Chat History মুছবে না।</p>
+    </section>
+
+    <section class="memory-control" aria-label="Proactive Check-in">
+      <h4>Proactive Check-in</h4>
+      <label class="memory-toggle" for="checkin-enabled">
+        <input type="checkbox" id="checkin-enabled" checked>
+        স্বাভাবিক Check-in চালু রাখো
+      </label>
+      <button type="button" id="checkin-pause">আজকের জন্য Pause</button>
+      <p id="checkin-status" class="memory-note">অ্যাপ সামনে থাকলে এবং তুমি অবসর থাকলে Jannat কথা শুরু করতে পারবে।</p>
+      <p class="memory-note">কমপক্ষে ৫ মিনিট নিষ্ক্রিয় থাকলে; দিনে সর্বোচ্চ ২ বার। ফোনের ব্যাকগ্রাউন্ডে কোনো Check-in notification নয়।</p>
+    </section>
+
     <p id="setup-result"></p>
   </section>
+
+  </details>
 
   <div class="footer">
     YOUR PERSONAL AI ASSISTANT
