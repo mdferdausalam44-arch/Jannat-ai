@@ -54,6 +54,11 @@ public class MainActivity extends Activity {
         webView = new WebView(this);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
+        webView.getSettings().setAllowFileAccess(false);
+        webView.getSettings().setAllowContentAccess(false);
+        webView.getSettings().setMixedContentMode(
+                android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        );
         nativeVoiceBridge = new NativeVoiceBridge(this, webView);
         webView.addJavascriptInterface(nativeVoiceBridge, "JannatNativeVoice");
         nativeActionBridge = new NativeActionBridge(this, webView);
