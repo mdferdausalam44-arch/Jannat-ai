@@ -37,10 +37,10 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Build APK
+      - name: Build Full and Preview APKs
         run: |
           set +e
-          ./gradlew --no-daemon assembleDebug --stacktrace 2>&1 | tee gradle-build.log
+          ./gradlew --no-daemon assembleFullDebug assemblePreviewNoNotificationDebug --stacktrace 2>&1 | tee gradle-build.log
           build_status=${PIPESTATUS[0]}
           if [ "$build_status" -ne 0 ]; then
             echo "===== Gradle error details (last 120 lines) ====="
@@ -57,10 +57,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Upload APK
+      - name: Upload Full APK
         uses: actions/upload-artifact@v4
         with:
-          name: Jannat-AI-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: Jannat-AI-Full-Debug-APK
+          path: app/build/outputs/apk/full/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jannat-AI-Preview-No-Notification-Debug-APK
+          path: app/build/outputs/apk/previewNoNotification/debug/*.apk
           if-no-files-found: error
           retention-days: 14

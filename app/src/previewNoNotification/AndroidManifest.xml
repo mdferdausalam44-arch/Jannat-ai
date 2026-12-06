@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:label="Jannat AI Test"
+        tools:replace="android:label">
+
+        <service
+            android:name="com.example.jannatai.JannatNotificationListener"
+            tools:node="remove" />
+
+    </application>
+</manifest>
