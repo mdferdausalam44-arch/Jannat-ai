@@ -310,7 +310,6 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
             return;
         }
 
-        selectPreferredVoice(locale);
 
         textToSpeech.setSpeechRate(Math.max(0.65f, Math.min(rate, 1.2f)));
         textToSpeech.setPitch(Math.max(0.8f, Math.min(pitch, 1.3f)));
@@ -349,42 +348,9 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
     }
 
 
-    private void selectPreferredVoice(Locale locale) {
-        if (textToSpeech == null || locale == null) return;
-
-        try {
-            java.util.Set<Voice> voices = textToSpeech.getVoices();
-            if (voices == null) return;
-
-            for (Voice voice : voices) {
-                if (voice == null || voice.getLocale() == null
-                        || voice.getName() == null) continue;
-
-                if (!locale.getLanguage().equals(
-                        voice.getLocale().getLanguage())) continue;
-
-                String voiceName = voice.getName().toLowerCase(Locale.ROOT);
-                if (voiceName.contains("female")
-                        || voiceName.contains("woman")
-                        || voiceName.contains("zira")
-                        || voiceName.contains("samantha")
-                        || voiceName.contains("susan")
-                        || voiceName.contains("karen")
-                        || voiceName.contains("victoria")
-                        || voiceName.contains("aria")
-                        || voiceName.contains("jenny")) {
-                    textToSpeech.setVoice(voice);
-                    return;
-                }
-            }
-        } catch (Exception ignored) {
-            // Keep Android's language-selected default voice.
-        }
-    }
-
     private String validLanguage(String language) {
         if ("en-US".equals(language)) return "en-US";
-        return "bn-BD";
+        return "bn-IN";
     }
 
     private void sendEvent(String callback, String value) {

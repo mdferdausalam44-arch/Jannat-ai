@@ -52,7 +52,7 @@ function splitMixedSpeech(text) {
   for (const match of matches) {
     const word = match[0];
     const start = match.index;
-    const language = /[\u0980-\u09FF]/.test(word) ? "bn-BD" : "en-US";
+    const language = /[\u0980-\u09FF]/.test(word) ? "bn-IN" : "en-US";
 
     if (!segments.length) {
       segments.push({ text: text.slice(0, start) + word, language });
@@ -123,7 +123,7 @@ function speak(text, emotion = "neutral") {
   if (typeof noteUserActivity === "function") noteUserActivity();
 
   const isBangla = /[\u0980-\u09FF]/.test(cleanText);
-  const languageTag = isBangla ? "bn-BD" : "en-US";
+  const languageTag = isBangla ? "bn-IN" : "en-US";
 
   const voiceStyles = {
     happy:        { rate: 0.88, pitch: 1.16 },
