@@ -9,17 +9,24 @@ import urllib.request
 import urllib.error
 from flask import Flask, request, jsonify, render_template_string, send_from_directory
 import bot_memory as brain
+import save_queue as pending_saves
 
 app = Flask(__name__, static_folder=None)
 SESSION_PATH = ""
 WEB_ROOT = os.path.expanduser("~/Jannat-ai-github")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
 
+_queue_worker_lock = threading.Lock()
+_queue_state_lock = threading.Lock()
+_firebase_session_lock = threading.Lock()
+_queue_worker_running = False
+
 
 def configure_storage(data_dir):
     global WEB_ROOT, SESSION_PATH, GEMINI_KEY
     WEB_ROOT = os.path.join(data_dir, "www")
     SESSION_PATH = os.path.join(data_dir, "jannat_firebase_session.json")
+    pending_saves.configure(data_dir)
     config_path = os.path.join(data_dir, "gemini_config.json")
     try:
         with open(config_path, "r", encoding="utf-8") as f:
@@ -27,6 +34,190 @@ def configure_storage(data_dir):
     except (OSError, ValueError):
         GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
 
+
+
+def _find_pending_queue_item(entry_id, user_id, kind):
+    for item in pending_saves.get_pending(500, user_id=user_id):
+        if (
+            item["id"] == entry_id
+            and item["user_id"] == user_id
+            and item["kind"] == kind
+        ):
+            return item
+    return None
+
+
+def start_queue_worker():
+    global _queue_worker_running
+
+    with _queue_state_lock:
+        if _queue_worker_running:
+            return False
+
+        _queue_worker_running = True
+        worker = threading.Thread(
+            target=_run_queue_worker,
+            name="JannatSaveQueue",
+            daemon=True
+        )
+
+        try:
+            worker.start()
+        except Exception:
+            _queue_worker_running = False
+            raise
+
+    return True
+
+
+def _run_queue_worker():
+    global _queue_worker_running
+
+    failed = False
+    active_user_id = None
+    current_item_id = None
+
+    try:
+        token, active_user_id = get_firebase_session()
+        items = pending_saves.get_pending(500, user_id=active_user_id)
+
+        for item in items:
+            if item["user_id"] != active_user_id:
+                continue
+
+            current_item_id = item["id"]
+            kind = item["kind"]
+            payload = item["payload"]
+
+            if kind == "chat_history":
+                with _queue_worker_lock:
+                    current = _find_pending_queue_item(
+                        current_item_id, active_user_id, "chat_history"
+                    )
+                    if current is None:
+                        continue
+
+                    data = current["payload"]
+                    brain.save_conversation(
+                        token,
+                        active_user_id,
+                        data["message"],
+                        data["answer"],
+                        document_id=current_item_id,
+                        created_at=data.get("created_at")
+                    )
+                    pending_saves.mark_done(current_item_id)
+
+            elif kind == "memory":
+                if payload.get("intent") is True:
+                    if not is_memory_saving_enabled():
+                        with _queue_worker_lock:
+                            current = _find_pending_queue_item(
+                                current_item_id, active_user_id, "memory"
+                            )
+                            if current is not None:
+                                pending_saves.mark_done(current_item_id)
+                        continue
+
+                    memory = brain.extract_memory(
+                        GEMINI_KEY, payload.get("message", "")
+                    )
+
+                    if not isinstance(memory, str) or not memory.strip():
+                        with _queue_worker_lock:
+                            current = _find_pending_queue_item(
+                                current_item_id, active_user_id, "memory"
+                            )
+                            if current is not None:
+                                pending_saves.mark_done(current_item_id)
+                        continue
+
+                    memory = memory.strip()
+
+                    with _queue_worker_lock:
+                        current = _find_pending_queue_item(
+                            current_item_id, active_user_id, "memory"
+                        )
+                        if current is None:
+                            continue
+
+                        existing_memories = brain.read_memories(
+                            token, active_user_id
+                        )
+
+                        if memory in existing_memories:
+                            pending_saves.mark_done(current_item_id)
+                            continue
+
+                        pending_saves.update_payload(
+                            current_item_id, {"memory": memory}
+                        )
+
+                        brain.save_memory(
+                            token,
+                            active_user_id,
+                            memory,
+                            document_id=current_item_id
+                        )
+                        pending_saves.mark_done(current_item_id)
+
+                else:
+                    memory = payload.get("memory")
+                    if not isinstance(memory, str) or not memory.strip():
+                        raise ValueError("Invalid queued memory payload")
+
+                    with _queue_worker_lock:
+                        current = _find_pending_queue_item(
+                            current_item_id, active_user_id, "memory"
+                        )
+                        if current is None:
+                            continue
+
+                        brain.save_memory(
+                            token,
+                            active_user_id,
+                            memory,
+                            document_id=current_item_id
+                        )
+                        pending_saves.mark_done(current_item_id)
+
+        print("SAVE_QUEUE_PASS_COMPLETE", flush=True)
+
+    except Exception as queue_error:
+        failed = True
+
+        if current_item_id:
+            try:
+                pending_saves.record_attempt(
+                    current_item_id, type(queue_error).__name__
+                )
+            except Exception:
+                pass
+
+        print(
+            "SAVE_QUEUE_WORKER_ERROR:",
+            type(queue_error).__name__,
+            flush=True
+        )
+
+    finally:
+        with _queue_state_lock:
+            _queue_worker_running = False
+
+        if not failed and active_user_id:
+            try:
+                remaining = pending_saves.get_pending(500, user_id=active_user_id)
+                if any(
+                    item["user_id"] == active_user_id
+                    for item in remaining
+                ):
+                    start_queue_worker()
+            except Exception as queue_error:
+                print(
+                    "SAVE_QUEUE_RESTART_CHECK_ERROR:",
+                    type(queue_error).__name__,
+                    flush=True
+                )
 
 
 def memory_settings_path():
@@ -209,7 +400,7 @@ def _write_json_atomic(path, data):
             os.unlink(temp_path)
 
 
-def get_firebase_session():
+def _get_firebase_session_unlocked():
     with open(SESSION_PATH, "r", encoding="utf-8") as f:
         saved = json.load(f)
 
@@ -255,6 +446,17 @@ def get_firebase_session():
     _write_json_atomic(SESSION_PATH, saved)
 
     return id_token, saved["localId"]
+
+
+
+def get_firebase_session():
+    with _firebase_session_lock:
+        return _get_firebase_session_unlocked()
+
+@app.before_request
+def restrict_local_host():
+    if request.host != "127.0.0.1:5001":
+        return jsonify(error="অননুমোদিত Host।"), 400
 
 
 @app.route("/")
@@ -309,10 +511,10 @@ def setup_gemini():
     )
     os.makedirs(os.path.dirname(config_path), exist_ok=True)
 
-    with open(config_path, "w", encoding="utf-8") as f:
-        json.dump({"gemini_api_key": key}, f)
-
-    os.chmod(config_path, 0o600)
+    _write_json_atomic(
+        config_path,
+        {"gemini_api_key": key}
+    )
     GEMINI_KEY = key
 
     return jsonify(success=True)
@@ -355,11 +557,12 @@ def setup_firebase():
         if not isinstance(result, dict):
             raise ValueError("Invalid Firebase login response")
 
+        id_token = result.get("idToken")
         refresh_token = result.get("refreshToken")
         local_id = result.get("localId")
         if not all(
             isinstance(value, str) and value.strip()
-            for value in (refresh_token, local_id)
+            for value in (id_token, refresh_token, local_id)
         ):
             raise ValueError("Firebase login response is incomplete")
 
@@ -370,7 +573,18 @@ def setup_firebase():
         }
 
         os.makedirs(os.path.dirname(SESSION_PATH), exist_ok=True)
-        _write_json_atomic(SESSION_PATH, session)
+        with _firebase_session_lock:
+            _write_json_atomic(SESSION_PATH, session)
+
+        try:
+            start_queue_worker()
+        except Exception as queue_error:
+            print(
+                "LOGIN_QUEUE_WORKER_ERROR:",
+                type(queue_error).__name__,
+                flush=True
+            )
+
         return jsonify(success=True)
 
     except urllib.error.HTTPError:
@@ -404,9 +618,13 @@ def delete_saved_memory(document_id):
             return jsonify(error="আগে Firebase Login করো।"), 401
 
         token, user_id = get_firebase_session()
-        deleted = brain.delete_memory_document(
-            token, user_id, document_id
-        )
+
+        with _queue_worker_lock:
+            pending_saves.cancel_memory(user_id, document_id)
+            deleted = brain.delete_memory_document(
+                token, user_id, document_id
+            )
+
         return jsonify(success=True, deleted=deleted)
 
     except ValueError:
@@ -423,14 +641,17 @@ def delete_all_saved_memories():
             return jsonify(error="আগে Firebase Login করো।"), 401
 
         token, user_id = get_firebase_session()
-        memories = brain.list_memory_documents(token, user_id)
 
-        deleted_count = 0
-        for item in memories:
-            if brain.delete_memory_document(
-                token, user_id, item["id"]
-            ):
-                deleted_count += 1
+        with _queue_worker_lock:
+            pending_saves.cancel_all_memories(user_id)
+            memories = brain.list_memory_documents(token, user_id)
+
+            deleted_count = 0
+            for item in memories:
+                if brain.delete_memory_document(
+                    token, user_id, item["id"]
+                ):
+                    deleted_count += 1
 
         return jsonify(success=True, deleted_count=deleted_count)
 
@@ -478,6 +699,15 @@ def chat():
 
     if image_data and len(image_data) > 11 * 1024 * 1024:
         return jsonify(error="ছবিটি অনেক বড়। ছোট ছবি দিয়ে আবার চেষ্টা করো।"), 413
+
+    if image_data:
+        if not isinstance(image_mime_type, str):
+            return jsonify(error="ছবির ধরন সঠিক নয়।"), 400
+        image_mime_type = image_mime_type.strip().lower()
+        if image_mime_type not in ("image/jpeg", "image/png", "image/webp"):
+            return jsonify(error="শুধু JPEG, PNG অথবা WebP ছবি ব্যবহার করো।"), 400
+    else:
+        image_mime_type = "image/jpeg"
 
     if not message:
         return jsonify(error="আগে কিছু বলো বা লেখো।"), 400
@@ -536,34 +766,57 @@ def chat():
         )
         t5 = time.perf_counter()
 
-        def save_in_background():
-            started = time.perf_counter()
-            try:
-                brain.save_conversation(token, user_id, message, answer)
+        try:
+            queue_timestamp = int(time.time() * 1000)
 
-                memory_triggers = (
-                    "মনে রাখ", "মনে রেখো", "মনে রাখবে",
-                    "আমার নাম", "আমার পছন্দ", "আমার লক্ষ্য",
-                    "আমি থাকি", "আমি চাই তুমি", "ভবিষ্যতে"
-                )
-                if (
-                    is_memory_saving_enabled()
-                    and any(trigger in message for trigger in memory_triggers)
-                ):
-                    memory = brain.extract_memory(GEMINI_KEY, message)
-                    if memory and memory not in memories:
-                        brain.save_memory(token, user_id, memory)
+            queue_items = [
+                {
+                    "kind": "chat_history",
+                    "user_id": user_id,
+                    "created_at": queue_timestamp,
+                    "payload": {
+                        "message": message,
+                        "answer": answer,
+                        "created_at": queue_timestamp
+                    }
+                }
+            ]
 
-                print(
-                    "BACKGROUND_SAVE_OK {:.2f}s".format(
-                        time.perf_counter() - started
-                    ),
-                    flush=True
-                )
-            except Exception as save_error:
-                print("BACKGROUND_SAVE_ERROR:", type(save_error).__name__, flush=True)
+            memory_triggers = (
+                "মনে রাখ", "মনে রেখো", "মনে রাখবে",
+                "আমার নাম", "আমার পছন্দ", "আমার লক্ষ্য",
+                "আমি থাকি", "আমি চাই তুমি", "ভবিষ্যতে"
+            )
 
-        threading.Thread(target=save_in_background).start()
+            if (
+                is_memory_saving_enabled()
+                and any(trigger in message for trigger in memory_triggers)
+            ):
+                queue_items.append({
+                    "kind": "memory",
+                    "user_id": user_id,
+                    "created_at": queue_timestamp,
+                    "payload": {
+                        "intent": True,
+                        "message": message
+                    }
+                })
+
+            pending_saves.enqueue_many(queue_items)
+            start_queue_worker()
+
+            print(
+                "CHAT_QUEUE_ATOMICALLY_ENQUEUED:",
+                len(queue_items),
+                flush=True
+            )
+
+        except Exception as queue_error:
+            print(
+                "CHAT_QUEUE_ENQUEUE_ERROR:",
+                type(queue_error).__name__,
+                flush=True
+            )
 
         print(
             "TIMING session={:.2f}s context_reads={:.2f}s "

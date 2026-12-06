@@ -31,20 +31,19 @@ def get_today_date():
     return datetime.now(BANGLADESH_TZ).strftime("%Y-%m-%d")
 
 
-def request_json(url, data=None, token=None):
+def request_json(url, data=None, token=None, method=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
 
     body = None
-    method = "GET"
+    http_method = method or ("POST" if data is not None else "GET")
 
     if data is not None:
         body = json.dumps(data).encode("utf-8")
-        method = "POST"
 
     req = urllib.request.Request(
-        url, data=body, headers=headers, method=method
+        url, data=body, headers=headers, method=http_method
     )
 
     with urllib.request.urlopen(req, timeout=60) as response:
@@ -155,7 +154,7 @@ def delete_memory_document(token, user_id, document_id):
         raise
 
 
-def save_memory(token, user_id, memory):
+def save_memory(token, user_id, memory, document_id=None):
     base = (
         "https://firestore.googleapis.com/v1/projects/"
         + PROJECT_ID
@@ -163,11 +162,30 @@ def save_memory(token, user_id, memory):
         + user_id
         + "/memories"
     )
+    payload = {"fields": {"memory": {"stringValue": memory}}}
+
+    if document_id is None:
+        request_json(
+            base + "?documentId=" + uuid.uuid4().hex,
+            payload,
+            token
+        )
+        return
+
+    if (
+        not isinstance(document_id, str)
+        or not document_id
+        or len(document_id) > 128
+        or not document_id.isascii()
+        or not all(ch.isalnum() or ch in "_-" for ch in document_id)
+    ):
+        raise ValueError("Invalid Firestore document ID")
 
     request_json(
-        base + "?documentId=" + uuid.uuid4().hex,
-        {"fields": {"memory": {"stringValue": memory}}},
-        token
+        base + "/" + document_id,
+        payload,
+        token,
+        method="PATCH"
     )
 
 
@@ -396,7 +414,9 @@ def search_history(token, user_id, message, limit=4, exclude_today=False):
     return history
 
 
-def save_conversation(token, user_id, message, answer):
+def save_conversation(
+    token, user_id, message, answer, document_id=None, created_at=None
+):
     import time
 
     url = (
@@ -406,14 +426,36 @@ def save_conversation(token, user_id, message, answer):
         + user_id
         + "/chat_history"
     )
+    if created_at is None:
+        created_at = int(time.time() * 1000)
+
     payload = {
         "fields": {
             "userMessage": {"stringValue": message},
             "answer": {"stringValue": answer},
-            "createdAt": {"integerValue": str(int(time.time() * 1000))}
+            "createdAt": {"integerValue": str(int(created_at))}
         }
     }
-    request_json(url, payload, token)
+
+    if document_id is None:
+        request_json(url, payload, token)
+        return
+
+    if (
+        not isinstance(document_id, str)
+        or not document_id
+        or len(document_id) > 128
+        or not document_id.isascii()
+        or not all(ch.isalnum() or ch in "_-" for ch in document_id)
+    ):
+        raise ValueError("Invalid Firestore document ID")
+
+    request_json(
+        url + "/" + document_id,
+        payload,
+        token,
+        method="PATCH"
+    )
 
 
 def detect_emotion(message):
