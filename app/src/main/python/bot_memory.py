@@ -46,8 +46,47 @@ def request_json(url, data=None, token=None, method=None):
         url, data=body, headers=headers, method=http_method
     )
 
-    with urllib.request.urlopen(req, timeout=60) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        try:
+            error_body = error.read(8192).decode("utf-8", errors="replace")
+            error_data = json.loads(error_body)
+            details = error_data.get("error", {})
+            if isinstance(details, dict):
+                error_status = str(details.get("status", "UNKNOWN"))
+                error_message = str(details.get("message", "No error message"))
+            else:
+                error_status = "UNKNOWN"
+                error_message = "Unrecognized API error response"
+        except Exception:
+            error_status = "UNKNOWN"
+            error_message = "Could not parse API error response"
+
+        host = url.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0]
+        if "generativelanguage.googleapis.com" in host:
+            service = "Gemini"
+        elif "firestore.googleapis.com" in host:
+            service = "Firestore"
+        elif "identitytoolkit.googleapis.com" in host:
+            service = "Firebase Auth"
+        else:
+            service = "External API"
+
+        error.jannat_api_service = service
+        error.jannat_api_status = error_status
+        error.jannat_api_message = error_message[:300]
+
+        print(
+            "API_ERROR:",
+            service,
+            "HTTP", error.code,
+            "STATUS", error_status,
+            "MESSAGE", error_message[:300],
+            flush=True
+        )
+        raise
 
 
 def read_memories(token, user_id):

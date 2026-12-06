@@ -833,8 +833,14 @@ def chat():
         )
 
     except urllib.error.HTTPError as e:
-        print("HTTP_ERROR_STATUS:", e.code, flush=True)
-        return jsonify(error="সার্ভারে সমস্যা হয়েছে (HTTP {}).".format(e.code)), 500
+        service = getattr(e, "jannat_api_service", "Unknown API")
+        status = getattr(e, "jannat_api_status", "UNKNOWN")
+        message = getattr(e, "jannat_api_message", "বিস্তারিত error পাওয়া যায়নি।")
+        return jsonify(
+            error="API ত্রুটি [{} | HTTP {} | {}]: {}".format(
+                service, e.code, status, message
+            )
+        ), 500
     except Exception as e:
         print("JANNAT_CHAT_ERROR:", type(e).__name__, flush=True)
         return jsonify(error="দুঃখিত, Jannat-এর সার্ভারে সমস্যা হয়েছে। সেটআপ পরীক্ষা করে আবার চেষ্টা করো।"), 500
