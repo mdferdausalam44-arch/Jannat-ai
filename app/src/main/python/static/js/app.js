@@ -492,6 +492,27 @@ function setAvatarState(state) {
 }
 
 let nativeListening = false;
+let nativeDictationActive = false;
+let nativeDictationChunks = [];
+
+function submitNativeDictation() {
+  nativeDictationActive = false;
+  nativeListening = false;
+
+  const finalText = nativeDictationChunks.join(" ").trim();
+  nativeDictationChunks = [];
+
+  micButton.textContent = "🎙";
+
+  if (finalText) {
+    setAvatarState("processing");
+    messageBox.textContent = "তোমার পুরো কথাটি Jannat-কে পাঠাচ্ছি…";
+    sendToJannat(finalText);
+  } else {
+    setAvatarState("idle");
+    messageBox.textContent = "কোনো কথা শনাক্ত হয়নি। আবার চেষ্টা করো।";
+  }
+}
 
 window.JannatVoiceCallbacks = {
   onStatus(status) {
@@ -503,8 +524,10 @@ window.JannatVoiceCallbacks = {
       messageBox.textContent = "বলতে থাকো, আমি শুনছি… / Speak now, I'm listening…";
     } else if (status === "processing") {
       nativeListening = false;
-      micButton.textContent = "🎙";
-      messageBox.textContent = "তোমার কথা বুঝতে চেষ্টা করছি… / Processing your speech…";
+      micButton.textContent = nativeDictationActive ? "🔴" : "🎙";
+      messageBox.textContent = nativeDictationActive
+        ? "কথার অংশটি বুঝছি, তুমি বলতে থাকো…"
+        : "তোমার কথা বুঝতে চেষ্টা করছি… / Processing your speech…";
     }
     else if (status === "idle") {
       nativeListening = false;
@@ -525,7 +548,18 @@ window.JannatVoiceCallbacks = {
     messageBox.textContent = "ভয়েসের একটি অংশ চালানো যায়নি।";
   },
 
+  onDictationChunk(text) {
+    if (text && text.trim()) {
+      nativeDictationChunks.push(text.trim());
+    }
+  },
+
+  onDictationFinished() {
+    submitNativeDictation();
+  },
+
   onResult(text) {
+    nativeDictationActive = false;
     nativeListening = false;
     setAvatarState("processing");
     micButton.textContent = "🎙";
@@ -535,6 +569,14 @@ window.JannatVoiceCallbacks = {
   onError(error) {
     cancelNativeSpeechQueue();
     nativeListening = false;
+
+    // Preserve already-recognized chunks if the speech service fails later.
+    if (nativeDictationChunks.length) {
+      submitNativeDictation();
+      return;
+    }
+
+    nativeDictationActive = false;
     setAvatarState("idle");
     micButton.textContent = "🎙";
     const messages = {
@@ -554,17 +596,22 @@ if (window.JannatNativeVoice) {
 
     cancelNativeSpeechQueue();
 
-    if (nativeListening) {
+    if (nativeDictationActive) {
+      messageBox.textContent = "শেষ কথাটি নিচ্ছি…";
       window.JannatNativeVoice.stopListening();
-      nativeListening = false;
-      setAvatarState("idle");
-      micButton.textContent = "🎙";
       return;
     }
+
+    nativeDictationChunks = [];
+    nativeDictationActive = true;
 
     try {
       window.JannatNativeVoice.startListening();
     } catch (error) {
+      nativeDictationActive = false;
+      nativeListening = false;
+      setAvatarState("idle");
+      micButton.textContent = "🎙";
       messageBox.textContent = "মাইক্রোফোন চালু করা যায়নি।";
     }
   });

@@ -33,6 +33,12 @@ public class NativeVoiceBridge {
     private boolean pendingListening = false;
     private boolean destroyed = false;
 
+    // Continuous dictation state: collect speech chunks until the user stops.
+    private boolean dictationActive = false;
+    private boolean stoppingDictation = false;
+    private boolean recognitionRunning = false;
+    private long dictationSequence = 0;
+
     // Ignore callbacks from older recognition and TTS sessions.
     private long recognitionSession = 0;
     private long utteranceSequence = 0;
@@ -106,6 +112,11 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
         handler.post(() -> {
             if (destroyed) return;
 
+            dictationSequence++;
+            dictationActive = true;
+            stoppingDictation = false;
+            recognitionRunning = false;
+
             // Invalidate and dispose of any previous recognition session immediately.
             recognitionSession++;
             if (recognizer != null) {
@@ -146,6 +157,9 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
         final long sessionId = ++recognitionSession;
 
         if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+            dictationActive = false;
+            stoppingDictation = false;
+            recognitionRunning = false;
             sendEvent("onError", "recognition_unavailable");
             return;
         }
@@ -187,24 +201,60 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
 
                 @Override
                 public void onError(int error) {
-                    if (sessionId == recognitionSession) {
+                    if (sessionId != recognitionSession) return;
+
+                    recognitionRunning = false;
+
+                    if (!dictationActive) {
                         sendEvent("onError", "speech_error_" + error);
+                        return;
                     }
+
+                    if (stoppingDictation) {
+                        finishDictation();
+                        return;
+                    }
+
+                    // A normal pause or an unmatched short segment is not fatal.
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH
+                            || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        scheduleDictationRestart();
+                        return;
+                    }
+
+                    dictationActive = false;
+                    stoppingDictation = false;
+                    recognitionSession++;
+                    if (recognizer != null) {
+                        try {
+                            recognizer.destroy();
+                        } catch (Exception ignored) {}
+                        recognizer = null;
+                    }
+                    sendEvent("onError", "speech_error_" + error);
                 }
 
                 @Override
                 public void onResults(Bundle results) {
                     if (sessionId != recognitionSession) return;
 
+                    recognitionRunning = false;
+
                     ArrayList<String> matches =
                             results.getStringArrayList(
                                     SpeechRecognizer.RESULTS_RECOGNITION
                             );
 
-                    if (matches != null && !matches.isEmpty()) {
-                        sendEvent("onResult", matches.get(0));
-                    } else {
-                        sendEvent("onError", "no_speech_result");
+                    if (matches != null && !matches.isEmpty()
+                            && matches.get(0) != null
+                            && !matches.get(0).trim().isEmpty()) {
+                        sendEvent("onDictationChunk", matches.get(0).trim());
+                    }
+
+                    if (stoppingDictation) {
+                        finishDictation();
+                    } else if (dictationActive) {
+                        scheduleDictationRestart();
                     }
                 }
 
@@ -230,6 +280,10 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
                         RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION,
                         true
                 );
+                intent.putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                        new ArrayList<>(java.util.Arrays.asList("bn-BD", "en-US"))
+                );
                 intent.putExtra(
                         RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
                         RecognizerIntent.LANGUAGE_SWITCH_BALANCED
@@ -241,10 +295,46 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
             }
 
             recognizer.startListening(intent);
+            recognitionRunning = true;
 
         } catch (Exception e) {
+            recognitionRunning = false;
+            dictationActive = false;
+            stoppingDictation = false;
             sendEvent("onError", "start_failed");
         }
+    }
+
+    private void scheduleDictationRestart() {
+        final long expectedSequence = dictationSequence;
+        handler.postDelayed(() -> {
+            if (!destroyed
+                    && dictationActive
+                    && !stoppingDictation
+                    && dictationSequence == expectedSequence) {
+                startRecognition();
+            }
+        }, 400);
+    }
+
+    private void finishDictation() {
+        if (!dictationActive && !stoppingDictation) return;
+
+        dictationSequence++;
+        dictationActive = false;
+        stoppingDictation = false;
+        pendingListening = false;
+        recognitionRunning = false;
+        recognitionSession++;
+
+        if (recognizer != null) {
+            try {
+                recognizer.destroy();
+            } catch (Exception ignored) {}
+            recognizer = null;
+        }
+
+        sendEvent("onDictationFinished", "");
     }
 
     public void onMicrophonePermissionResult(boolean granted) {
@@ -256,6 +346,9 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
             if (granted) {
                 startRecognition();
             } else {
+                dictationActive = false;
+                stoppingDictation = false;
+                recognitionRunning = false;
                 sendEvent("onError", "microphone_permission_denied");
             }
         });
@@ -266,16 +359,31 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
         handler.post(() -> {
             pendingListening = false;
 
-            // Invalidate callbacks before cancelling the old recognition session.
-            recognitionSession++;
+            if (!dictationActive) return;
 
-            if (recognizer != null) {
-                try {
-                    recognizer.cancel();
-                } catch (Exception ignored) {}
+            stoppingDictation = true;
+
+            if (!recognitionRunning || recognizer == null) {
+                finishDictation();
+                return;
             }
 
-            sendEvent("onStatus", "idle");
+            try {
+                // Ask Android for the final result instead of discarding speech.
+                recognizer.stopListening();
+            } catch (Exception ignored) {
+                finishDictation();
+                return;
+            }
+
+            // Avoid waiting forever if the recognition service never returns.
+            final long stopSequence = dictationSequence;
+            handler.postDelayed(() -> {
+                if (stoppingDictation
+                        && dictationSequence == stopSequence) {
+                    finishDictation();
+                }
+            }, 3000);
         });
     }
 
@@ -373,6 +481,9 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
     public void shutdown() {
         destroyed = true;
         pendingListening = false;
+        dictationActive = false;
+        stoppingDictation = false;
+        recognitionRunning = false;
         recognitionSession++;
         activeUtteranceId = null;
         utteranceSequence++;

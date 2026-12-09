@@ -507,18 +507,21 @@ def detect_emotion(message):
         ],
         "concerned": [
             "ভয় লাগছে", "চিন্তায় আছি", "একাকী", "সমস্যায় পড়েছি",
-            "দুশ্চিন্তা", "টেনশন হচ্ছে"
+            "দুশ্চিন্তা", "টেনশন হচ্ছে", "একা লাগছে", "একাকী লাগছে"
         ],
         "frustrated": [
             "রাগ হচ্ছে", "বিরক্ত", "ধুর", "রাগ করো",
-            "মেজাজ খারাপ", "ভালো লাগছে না"
+            "মেজাজ খারাপ", "ভালো লাগছে না",
+            "তোমার ওপর অভিমান", "তোমার উপর অভিমান",
+            "অভিমান হয়েছে", "অভিমান হয়েছে"
         ],
         "shy": [
             "লজ্জা লাগছে", "লজ্জা পাচ্ছি", "শরম লাগছে",
             "অপ্রস্তুত লাগছে"
         ],
         "happy": [
-            "খুশি", "ভালো লাগছে", "দারুণ", "চমৎকার",
+            "খুশি", "মন খুব ভালো", "মন ভালো", "ভালো আছি",
+            "ভালো লাগছে", "খুব ভালো লাগছে", "দারুণ", "চমৎকার",
             "সুন্দর হয়েছে", "ধন্যবাদ", "আনন্দ লাগছে"
         ],
         "playful": [
@@ -533,15 +536,20 @@ def detect_emotion(message):
 
     return "neutral"
 
-
 def detect_response_tone(message, answer, user_emotion="neutral"):
     answer_text = str(answer).lower()
 
-    # কষ্ট, দুশ্চিন্তা বা বিরক্তির সময়ে জান্নাত যত্নশীল থাকবে।
+    # ব্যবহারকারীর কষ্ট বা বিরক্তির সময় জান্নাত যত্নশীল থাকবে।
     if user_emotion in ("sad", "concerned", "frustrated"):
         return "caring"
 
-    # অভিমান কেবল তখনই, যখন উত্তরে স্পষ্ট হালকা অভিমানের ভাষা আছে।
+    # খুশি বা লজ্জার অনুভূতিকে জান্নাতের অভিমান দিয়ে বদলানো যাবে না।
+    if user_emotion == "happy":
+        return "happy"
+    if user_emotion == "shy":
+        return "shy"
+
+    # হালকা অভিমান শুধু নিরপেক্ষ বা মজার কথোপকথনে গ্রহণযোগ্য।
     sulking_phrases = (
         "একটু অভিমান", "অভিমান হয়েছে", "আজ তোমার সঙ্গে একটু রাগ",
         "হুম, আমার কথা", "রাগ করলাম", "একটু রাগ করেছি",
@@ -550,15 +558,10 @@ def detect_response_tone(message, answer, user_emotion="neutral"):
     if any(phrase in answer_text for phrase in sulking_phrases):
         return "mildly_angry"
 
-    if user_emotion == "shy":
-        return "shy"
     if user_emotion == "playful":
         return "playful"
-    if user_emotion == "happy":
-        return "happy"
 
     return "neutral"
-
 
 def extract_gemini_text(result):
     """Validate Gemini response and collect available text parts."""
