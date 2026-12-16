@@ -93,6 +93,50 @@ body {
   border-radius: 22px;
 }
 
+/* Jannat subtle eye animation */
+.core { position: relative; }
+
+.eye-blink {
+  position: absolute;
+  top: 15.8%;
+  width: 7.2%;
+  height: 3.2%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #f7d0c4, #e9aaa0);
+  opacity: 0;
+  transform: scaleY(0);
+  transform-origin: center;
+  animation: jannatBlink 6s infinite;
+  pointer-events: none;
+  z-index: 2;
+}
+.eye-left  { left: 39.2%; }
+.eye-right { left: 49.2%; animation-delay: .04s; }
+
+@keyframes jannatBlink {
+  0%, 93%, 100% { opacity: 0; transform: scaleY(0); }
+  94%, 96% { opacity: .96; transform: scaleY(1); }
+}
+
+.core::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .35s ease;
+  background:
+    radial-gradient(ellipse 4% 1.8% at 42.5% 17.2%, rgba(0,210,255,.55), transparent 85%),
+    radial-gradient(ellipse 4% 1.8% at 52.5% 17.2%, rgba(0,210,255,.55), transparent 85%);
+}
+body[data-jannat-state="listening"] .core::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eye-blink { animation: none; }
+  .core::after { transition: none; }
+}
+
 @keyframes pulse {
   0%, 100% {
     box-shadow: 0 0 25px #16cbbd,
@@ -453,6 +497,8 @@ body[data-jannat-state="processing"] .mic::before {
 
   <div class="core">
     <img class="core-avatar" src="/jannat-avatar.png" alt="Jannat AI avatar">
+    <span class="eye-blink eye-left" aria-hidden="true"></span>
+    <span class="eye-blink eye-right" aria-hidden="true"></span>
   </div>
 
   <div class="mic-stage">
