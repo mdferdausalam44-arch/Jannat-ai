@@ -272,6 +272,11 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             );
+            // Prefer Bengali recognition while allowing English language switching.
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    "bn-BD"
+            );
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
 
@@ -314,7 +319,7 @@ public NativeVoiceBridge(Activity activity, WebView webView) {
                     && dictationSequence == expectedSequence) {
                 startRecognition();
             }
-        }, 400);
+        }, 650);
     }
 
     private void finishDictation() {
