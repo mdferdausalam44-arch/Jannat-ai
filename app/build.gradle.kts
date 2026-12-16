@@ -49,6 +49,7 @@ chaquopy {
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }
 
 configurations.configureEach {

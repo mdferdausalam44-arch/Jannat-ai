@@ -1,6 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.POST_NOTIFICATIONS"
+        tools:node="remove" />
     <application
         android:label="Jannat AI Test"
         tools:replace="android:label">
@@ -9,5 +18,8 @@
             android:name="com.example.jannatai.JannatNotificationListener"
             tools:node="remove" />
 
+        <service
+            android:name="com.example.jannatai.JannatWakeWordService"
+            tools:node="remove" />
     </application>
 </manifest>
