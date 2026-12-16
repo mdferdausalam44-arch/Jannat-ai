@@ -37,10 +37,30 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Build Full and Preview APKs
+      - name: Decode Android release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: One or more Android signing secrets are missing."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/jannat-release.jks"
+          chmod 600 "$RUNNER_TEMP/jannat-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/jannat-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build Debug and signed Full Release APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set +e
-          ./gradlew --no-daemon assembleFullDebug assemblePreviewNoNotificationDebug --stacktrace 2>&1 | tee gradle-build.log
+          ./gradlew --no-daemon assembleFullDebug assemblePreviewNoNotificationDebug assembleFullRelease --stacktrace 2>&1 | tee gradle-build.log
           build_status=${PIPESTATUS[0]}
           if [ "$build_status" -ne 0 ]; then
             echo "===== Gradle error details (last 120 lines) ====="
@@ -62,6 +82,14 @@ jobs:
         with:
           name: Jannat-AI-Full-Debug-APK
           path: app/build/outputs/apk/full/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Full Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jannat-AI-Full-Release-APK
+          path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
           retention-days: 14
 
