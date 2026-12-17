@@ -1,4 +1,5 @@
 import os
+import base64
 import time
 import tempfile
 import threading
@@ -7,7 +8,7 @@ import json
 import urllib.parse
 import urllib.request
 import urllib.error
-from flask import Flask, request, jsonify, render_template_string, send_from_directory
+from flask import Flask, request, jsonify, render_template_string, send_from_directory, Response
 import bot_memory as brain
 import save_queue as pending_saves
 
@@ -682,6 +683,134 @@ def memory_settings():
     except Exception as error:
         print("MEMORY_SETTINGS_ERROR:", type(error).__name__, flush=True)
         return jsonify(error="Memory Saving সেটিং সংরক্ষণ করা যায়নি।"), 500
+
+
+
+
+@app.route("/api/tts", methods=["POST"])
+def gemini_tts():
+    if request.content_length and request.content_length > 20000:
+        return jsonify(error="ভয়েসের অনুরোধটি অনেক বড়।"), 413
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="অনুরোধের তথ্য সঠিক নয়।"), 400
+    text = payload.get("text")
+    emotion = payload.get("emotion", "neutral")
+
+    if not isinstance(text, str) or not text.strip():
+        return jsonify(error="ভয়েসের জন্য কোনো লেখা পাওয়া যায়নি।"), 400
+
+    text = text.strip()
+    if len(text) > 3000:
+        return jsonify(error="ভয়েসের লেখাটি অনেক বড়।"), 413
+
+    allowed_emotions = {
+        "neutral", "caring", "happy", "playful",
+        "shy", "mildly_angry", "sad", "jealous"
+    }
+    if not isinstance(emotion, str) or emotion not in allowed_emotions:
+        emotion = "neutral"
+
+    if not SESSION_PATH or not os.path.isfile(SESSION_PATH):
+        return jsonify(error="আগে Firebase Login করো।"), 401
+
+    if not GEMINI_KEY:
+        return jsonify(error="Gemini API Key সেটআপ করা নেই।"), 500
+
+    styles = {
+        "neutral": "Speak naturally in a soft, clear, gentle feminine voice. Use a calm conversational pace and natural pronunciation.",
+        "caring": "Use a warm, tender, reassuring and gentle voice. Speak clearly and calmly.",
+        "happy": "Use a cheerful, bright and naturally happy voice without sounding exaggerated.",
+        "playful": "Use a lively, friendly and lightly playful voice with natural expressive intonation.",
+        "shy": "Use a gentle, slightly bashful and soft voice. Keep it friendly and non-romantic.",
+        "mildly_angry": "Use a mildly mock-annoyed, restrained and lightly humorous tone. Never sound threatening or aggressive.",
+        "sad": "Use a subdued, soft and empathetic voice. Keep the delivery calm and comforting.",
+        "jealous": "Use brief, playful, teasing competitive banter. Never sound possessive, controlling, distressed or guilt-inducing."
+    }
+
+    try:
+        get_firebase_session()
+
+        request_body = {
+            "model": "gemini-3.8-flash-tts",
+            "input": [{
+                "type": "user_input",
+                "content": [{
+                    "type": "text",
+                    "text": text,
+                    "annotations": [{
+                        "type": "speech_metadata",
+                        "style": styles[emotion]
+                    }]
+                }]
+            }],
+            "response_format": {"type": "audio"},
+            "generation_config": {
+                "speech_config": [{"voice": "Kore"}]
+            }
+        }
+
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            data=json.dumps(request_body).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": GEMINI_KEY
+            },
+            method="POST"
+        )
+
+        with urllib.request.urlopen(req, timeout=60) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        audio_data = None
+        steps = result.get("steps", []) if isinstance(result, dict) else []
+
+        if isinstance(steps, list):
+            for step in steps:
+                if not isinstance(step, dict):
+                    continue
+                if step.get("type") != "model_output":
+                    continue
+
+                contents = step.get("content", [])
+                if not isinstance(contents, list):
+                    continue
+
+                for item in contents:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("type") == "audio"
+                        and isinstance(item.get("data"), str)
+                    ):
+                        audio_data = item["data"]
+                        break
+
+                if audio_data:
+                    break
+
+        if not audio_data:
+            raise ValueError("Gemini returned no audio")
+
+        audio_bytes = base64.b64decode(audio_data, validate=True)
+
+        if len(audio_bytes) < 44 or audio_bytes[:4] != b"RIFF":
+            raise ValueError("Invalid WAV audio")
+
+        return Response(
+            audio_bytes,
+            mimetype="audio/wav",
+            headers={"Cache-Control": "no-store"}
+        )
+
+    except urllib.error.HTTPError as error:
+        print("JANNAT_TTS_API_ERROR:", error.code, flush=True)
+        return jsonify(error="Gemini ভয়েস তৈরি করতে পারেনি।"), 502
+
+    except Exception as error:
+        print("JANNAT_TTS_ERROR:", type(error).__name__, flush=True)
+        return jsonify(error="Gemini ভয়েসে সমস্যা হয়েছে।"), 502
 
 
 @app.route("/api/chat", methods=["POST"])

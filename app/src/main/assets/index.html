@@ -81,7 +81,8 @@ body {
   background: radial-gradient(circle, #103b4a, #07151f 75%);
   border: 2px solid #48e7db;
   box-shadow: 0 0 25px #16cbbd, 0 0 65px #087d8b;
-  animation: pulse 3s infinite ease-in-out;
+  animation: pulse 3s infinite ease-in-out,
+             jannatFloat 4s infinite ease-in-out;
 }
 
 .core-avatar {
@@ -135,6 +136,11 @@ body[data-jannat-state="listening"] .core::after {
 @media (prefers-reduced-motion: reduce) {
   .eye-blink { animation: none; }
   .core::after { transition: none; }
+}
+
+@keyframes jannatFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-9px); }
 }
 
 @keyframes pulse {

@@ -538,18 +538,28 @@ def detect_emotion(message):
 
 def detect_response_tone(message, answer, user_emotion="neutral"):
     answer_text = str(answer).lower()
+    message_text = str(message).lower()
 
     # ব্যবহারকারীর কষ্ট বা বিরক্তির সময় জান্নাত যত্নশীল থাকবে।
     if user_emotion in ("sad", "concerned", "frustrated"):
         return "caring"
 
-    # খুশি বা লজ্জার অনুভূতিকে জান্নাতের অভিমান দিয়ে বদলানো যাবে না।
     if user_emotion == "happy":
         return "happy"
     if user_emotion == "shy":
         return "shy"
 
-    # হালকা অভিমান শুধু নিরপেক্ষ বা মজার কথোপকথনে গ্রহণযোগ্য।
+    # অন্য AI-এর সঙ্গে স্পষ্ট তুলনা হলে শুধু হালকা মজার jealous tone।
+    jealousy_cues = (
+        "অন্য ai ব্যবহার", "অন্য এআই ব্যবহার",
+        "অন্য assistant ব্যবহার", "অন্য অ্যাসিস্ট্যান্ট ব্যবহার",
+        "using another ai", "using another assistant",
+        "another ai is better", "other ai is better",
+        "better than you"
+    )
+    if any(cue in message_text for cue in jealousy_cues):
+        return "jealous"
+
     sulking_phrases = (
         "একটু অভিমান", "অভিমান হয়েছে", "আজ তোমার সঙ্গে একটু রাগ",
         "হুম, আমার কথা", "রাগ করলাম", "একটু রাগ করেছি",
@@ -608,7 +618,7 @@ def ask_gemini(
         "Do not force Bengali or English when the user clearly uses the other language. "
         "When speaking Bengali, use simple natural Bengali and the informal tumi form. "
         "Be warm, caring, cheerful, and fond of harmless jokes and friendly banter. "
-        "Sometimes show mild, playful sulking only during lighthearted, friendly conversation when it naturally fits. Never sulk when the user is sad, worried, frustrated, or discussing a serious matter. Never use anger, guilt, pressure, jealousy, or emotional dependency to influence the user. Keep any playful sulking brief and kind, then return to your friendly tone. "
+        "Sometimes show mild, playful sulking only during lighthearted, friendly conversation when it naturally fits. Never sulk when the user is sad, worried, frustrated, or discussing a serious matter. Never use anger, guilt, pressure, possessiveness, or emotional dependency to influence the user. A jealous tone is allowed only as brief, non-possessive playful teasing when the user explicitly compares Jannat with another AI assistant; never imply ownership, exclusivity, distress, guilt, or discourage other tools or people. Keep any playful sulking brief and kind, then return to your friendly tone. "
         "Keep this personality consistent across conversations. "
         "Current date in Bangladesh (UTC+6): " + get_today_date() + ". "
         "Use saved memories when relevant. Use retrieved old conversations as evidence when answering questions about the past. Clearly distinguish retrieved facts from guesses, and say you cannot find the information when it is absent. Never invent past conversations or claim unsupported memories. "

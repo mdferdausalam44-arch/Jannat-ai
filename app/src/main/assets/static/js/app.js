@@ -19,6 +19,30 @@ const selectedContactLabel = document.getElementById("selected-contact");
 let busy = false;
 let browserSpeakSequence = 0;
 
+let geminiTtsRequestSequence = 0;
+let geminiSpeechAudio = null;
+let geminiSpeechObjectUrl = null;
+
+function stopGeminiAudio() {
+  if (geminiSpeechAudio) {
+    geminiSpeechAudio.onended = null;
+    geminiSpeechAudio.onerror = null;
+    try {
+      geminiSpeechAudio.pause();
+      geminiSpeechAudio.currentTime = 0;
+      geminiSpeechAudio.removeAttribute("src");
+      geminiSpeechAudio.load();
+    } catch (error) {}
+    geminiSpeechAudio = null;
+  }
+
+  if (geminiSpeechObjectUrl) {
+    URL.revokeObjectURL(geminiSpeechObjectUrl);
+    geminiSpeechObjectUrl = null;
+  }
+}
+
+
 const chatBox = document.createElement("div");
 chatBox.style.cssText =
   "width:100%;max-width:500px;margin-top:20px;max-height:220px;overflow-y:auto;text-align:left;";
@@ -77,6 +101,15 @@ function cancelNativeSpeechQueue() {
   nativeSpeechQueueSequence++;
   nativeSpeechQueue = [];
   nativeSpeechQueueIndex = 0;
+  geminiTtsRequestSequence++;
+  stopGeminiAudio();
+
+  try {
+    if (window.JannatNativeVoice &&
+        typeof window.JannatNativeVoice.stopSpeaking === "function") {
+      window.JannatNativeVoice.stopSpeaking();
+    }
+  } catch (error) {}
 }
 
 function speakNextNativeSegment(sequence) {
@@ -113,42 +146,49 @@ function startNativeSpeechQueue(segments, rate, pitch) {
   speakNextNativeSegment(nativeSpeechQueueSequence);
 }
 
-function speak(text, emotion = "neutral") {
-  const cleanText = String(text || "")
-    .replace(/\p{Extended_Pictographic}/gu, "")
-    .trim();
+const jannatVoiceStyles = {
+  happy:        { rate: 0.88, pitch: 1.16 },
+  playful:      { rate: 0.90, pitch: 1.18 },
+  shy:          { rate: 0.86, pitch: 1.13 },
+  caring:       { rate: 0.80, pitch: 1.08 },
+  mildly_angry: { rate: 0.86, pitch: 1.10 },
+  sad:          { rate: 0.82, pitch: 1.06 },
+  jealous:      { rate: 0.89, pitch: 1.15 },
+  neutral:      { rate: 0.84, pitch: 1.12 }
+};
 
-  if (!cleanText) return;
-  const speakSequence = ++browserSpeakSequence;
-  if (typeof noteUserActivity === "function") noteUserActivity();
+function fallbackDeviceSpeech(cleanText, emotion, speakSequence, requestSequence) {
+  if (
+    requestSequence !== geminiTtsRequestSequence ||
+    speakSequence !== browserSpeakSequence
+  ) return;
 
+  geminiTtsRequestSequence++;
+  stopGeminiAudio();
+
+  const style = jannatVoiceStyles[emotion] || jannatVoiceStyles.neutral;
   const isBangla = /[\u0980-\u09FF]/.test(cleanText);
   const languageTag = isBangla ? "bn-IN" : "en-US";
 
-  const voiceStyles = {
-    happy:        { rate: 0.88, pitch: 1.16 },
-    playful:      { rate: 0.90, pitch: 1.18 },
-    shy:          { rate: 0.86, pitch: 1.13 },
-    caring:       { rate: 0.80, pitch: 1.08 },
-    mildly_angry: { rate: 0.86, pitch: 1.10 },
-    neutral:      { rate: 0.84, pitch: 1.12 }
-  };
-
-  const style = voiceStyles[emotion] || voiceStyles.neutral;
-
   if (window.JannatNativeVoice) {
-    startNativeSpeechQueue(splitMixedSpeech(cleanText), style.rate, style.pitch);
+    startNativeSpeechQueue(
+      splitMixedSpeech(cleanText),
+      style.rate,
+      style.pitch
+    );
     return;
   }
 
-  if (!("speechSynthesis" in window)) return;
-
-  speechSynthesis.cancel();
+  if (!("speechSynthesis" in window)) {
+    setAvatarState("idle");
+    return;
+  }
 
   const utterance = new SpeechSynthesisUtterance(cleanText);
   utterance.lang = languageTag;
   utterance.rate = style.rate;
   utterance.pitch = style.pitch;
+
   utterance.onstart = () => {
     if (speakSequence === browserSpeakSequence) setAvatarState("speaking");
   };
@@ -161,6 +201,7 @@ function speak(text, emotion = "neutral") {
 
   const selectVoice = () => {
     if (speakSequence !== browserSpeakSequence) return;
+
     const voices = speechSynthesis.getVoices();
     const matching = voices.filter(v =>
       v.lang && v.lang.toLowerCase().startsWith(isBangla ? "bn" : "en")
@@ -178,6 +219,77 @@ function speak(text, emotion = "neutral") {
   } else {
     speechSynthesis.addEventListener("voiceschanged", selectVoice, { once: true });
   }
+}
+
+async function playGeminiTTS(cleanText, emotion, speakSequence, requestSequence) {
+  const response = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ text: cleanText, emotion })
+  });
+
+  if (!response.ok) throw new Error("Gemini TTS request failed");
+
+  const blob = await response.blob();
+
+  if (
+    requestSequence !== geminiTtsRequestSequence ||
+    speakSequence !== browserSpeakSequence
+  ) return;
+
+  if (!blob.size) throw new Error("Empty Gemini audio");
+
+  stopGeminiAudio();
+  geminiSpeechObjectUrl = URL.createObjectURL(blob);
+  const audio = new Audio(geminiSpeechObjectUrl);
+  geminiSpeechAudio = audio;
+
+  audio.onplay = () => {
+    if (speakSequence === browserSpeakSequence) setAvatarState("speaking");
+  };
+
+  audio.onended = () => {
+    if (speakSequence === browserSpeakSequence) setAvatarState("idle");
+    stopGeminiAudio();
+  };
+
+  audio.onerror = () => {
+    if (speakSequence === browserSpeakSequence) {
+      fallbackDeviceSpeech(cleanText, emotion, speakSequence, requestSequence);
+    }
+  };
+
+  await audio.play();
+}
+
+function speak(text, emotion = "neutral") {
+  const cleanText = String(text || "")
+    .replace(/\p{Extended_Pictographic}/gu, "")
+    .trim();
+
+  if (!cleanText) return;
+
+  const speakSequence = ++browserSpeakSequence;
+  if (typeof noteUserActivity === "function") noteUserActivity();
+
+  cancelNativeSpeechQueue();
+
+  if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
+
+  const requestSequence = geminiTtsRequestSequence;
+
+  playGeminiTTS(cleanText, emotion, speakSequence, requestSequence)
+    .catch(() => {
+      fallbackDeviceSpeech(
+        cleanText,
+        emotion,
+        speakSequence,
+        requestSequence
+      );
+    });
 }
 
 async function sendToJannat(text, imageData = null) {
@@ -724,6 +836,7 @@ if (window.JannatNativeVoice) {
 
     try {
       browserSpeakSequence++;
+      cancelNativeSpeechQueue();
       if ("speechSynthesis" in window) speechSynthesis.cancel();
       recognition.start();
     } catch (error) {
