@@ -718,16 +718,24 @@ def gemini_tts():
     if not GEMINI_KEY:
         return jsonify(error="Gemini API Key সেটআপ করা নেই।"), 500
 
+    voice_direction = (
+        "Use clear, natural Bengali pronunciation when speaking Bengali, "
+        "with accurate vowel and consonant sounds. Keep a calm, steady "
+        "conversational pace, natural short pauses, and a soft, warm feminine "
+        "tone. Avoid rushed, robotic, exaggerated, or overly breathy delivery. "
+        "When the text is English, pronounce it naturally in English."
+    )
     styles = {
-        "neutral": "Speak naturally in a soft, clear, gentle feminine voice. Use a calm conversational pace and natural pronunciation.",
-        "caring": "Use a warm, tender, reassuring and gentle voice. Speak clearly and calmly.",
-        "happy": "Use a cheerful, bright and naturally happy voice without sounding exaggerated.",
-        "playful": "Use a lively, friendly and lightly playful voice with natural expressive intonation.",
-        "shy": "Use a gentle, slightly bashful and soft voice. Keep it friendly and non-romantic.",
-        "mildly_angry": "Use a mildly mock-annoyed, restrained and lightly humorous tone. Never sound threatening or aggressive.",
-        "sad": "Use a subdued, soft and empathetic voice. Keep the delivery calm and comforting.",
-        "jealous": "Use brief, playful, teasing competitive banter. Never sound possessive, controlling, distressed or guilt-inducing."
+        "neutral": "Speak gently and naturally, with an even and relaxed delivery.",
+        "caring": "Use a warm, reassuring and gentle tone. Speak calmly and clearly.",
+        "happy": "Use a cheerful, bright and naturally happy tone without exaggeration.",
+        "playful": "Use a lively, friendly and lightly playful tone with natural intonation.",
+        "shy": "Use a gentle, slightly bashful and soft tone. Keep it friendly and non-romantic.",
+        "mildly_angry": "Use restrained, lightly humorous mock-annoyance. Never sound threatening or aggressive.",
+        "sad": "Use a subdued, soft and empathetic tone. Keep the delivery calm and comforting.",
+        "jealous": "Use brief, playful, teasing banter. Never sound possessive, controlling, distressed or guilt-inducing."
     }
+    styles = {key: voice_direction + " " + value for key, value in styles.items()}
 
     try:
         get_firebase_session()
@@ -878,11 +886,11 @@ def chat():
                 )
 
         t2 = time.perf_counter()
-        t3 = t2
-        t4 = t2
-
+        emotion_start = time.perf_counter()
         emotion = brain.detect_emotion(message)
+        emotion_end = time.perf_counter()
 
+        gemini_timing = {}
         answer = brain.ask_gemini(
             GEMINI_KEY,
             memories,
@@ -891,7 +899,8 @@ def chat():
             related,
             emotion,
             image_data=image_data,
-            image_mime_type=image_mime_type
+            image_mime_type=image_mime_type,
+            timing_out=gemini_timing
         )
         t5 = time.perf_counter()
 
@@ -947,18 +956,32 @@ def chat():
                 flush=True
             )
 
+        tone_start = time.perf_counter()
+        assistant_tone = brain.detect_response_tone(message, answer, emotion)
+        t6 = time.perf_counter()
+
         print(
             "TIMING session={:.2f}s context_reads={:.2f}s "
-            "gemini={:.2f}s response_total={:.2f}s".format(
-                t1-t0, t2-t1, t5-t2, t5-t0
+            "emotion={:.2f}s gemini_api={:.2f}s tone={:.2f}s "
+            "response_total={:.2f}s".format(
+                t1-t0, t2-t1, emotion_end-emotion_start,
+                gemini_timing.get("gemini_api", t5-emotion_end),
+                t6-tone_start, t6-t0
             ),
             flush=True
         )
-        assistant_tone = brain.detect_response_tone(message, answer, emotion)
         return jsonify(
             answer=answer,
             emotion=emotion,
-            assistant_tone=assistant_tone
+            assistant_tone=assistant_tone,
+            timings={
+                "session": round(t1 - t0, 2),
+                "context": round(t2 - t1, 2),
+                "emotion": round(emotion_end - emotion_start, 2),
+                "gemini": round(gemini_timing.get("gemini_api", t5-emotion_end), 2),
+                "tone": round(t6 - tone_start, 2),
+                "total": round(t6 - t0, 2)
+            }
         )
 
     except urllib.error.HTTPError as e:

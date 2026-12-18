@@ -22,8 +22,12 @@ let browserSpeakSequence = 0;
 let geminiTtsRequestSequence = 0;
 let geminiSpeechAudio = null;
 let geminiSpeechObjectUrl = null;
+let geminiSpeechResolve = null;
 
 function stopGeminiAudio() {
+  const pendingResolve = geminiSpeechResolve;
+  geminiSpeechResolve = null;
+
   if (geminiSpeechAudio) {
     geminiSpeechAudio.onended = null;
     geminiSpeechAudio.onerror = null;
@@ -40,8 +44,9 @@ function stopGeminiAudio() {
     URL.revokeObjectURL(geminiSpeechObjectUrl);
     geminiSpeechObjectUrl = null;
   }
-}
 
+  if (pendingResolve) pendingResolve(false);
+}
 
 const chatBox = document.createElement("div");
 chatBox.style.cssText =
@@ -221,12 +226,23 @@ function fallbackDeviceSpeech(cleanText, emotion, speakSequence, requestSequence
   }
 }
 
-async function playGeminiTTS(cleanText, emotion, speakSequence, requestSequence) {
+
+function splitGeminiTtsSegments(text) {
+  const parts = String(text || "").match(
+    /[^.!?।]+[.!?।]+["'”’)}\]]*|[^.!?।]+$/g
+  ) || [];
+
+  return parts.map(part => part.trim()).filter(Boolean);
+}
+
+async function fetchGeminiTTSBlob(
+  text, emotion, speakSequence, requestSequence
+) {
   const response = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ text: cleanText, emotion })
+    body: JSON.stringify({ text, emotion })
   });
 
   if (!response.ok) throw new Error("Gemini TTS request failed");
@@ -236,31 +252,99 @@ async function playGeminiTTS(cleanText, emotion, speakSequence, requestSequence)
   if (
     requestSequence !== geminiTtsRequestSequence ||
     speakSequence !== browserSpeakSequence
-  ) return;
+  ) return null;
 
   if (!blob.size) throw new Error("Empty Gemini audio");
+  return blob;
+}
 
-  stopGeminiAudio();
-  geminiSpeechObjectUrl = URL.createObjectURL(blob);
-  const audio = new Audio(geminiSpeechObjectUrl);
-  geminiSpeechAudio = audio;
-
-  audio.onplay = () => {
-    if (speakSequence === browserSpeakSequence) setAvatarState("speaking");
-  };
-
-  audio.onended = () => {
-    if (speakSequence === browserSpeakSequence) setAvatarState("idle");
-    stopGeminiAudio();
-  };
-
-  audio.onerror = () => {
-    if (speakSequence === browserSpeakSequence) {
-      fallbackDeviceSpeech(cleanText, emotion, speakSequence, requestSequence);
+function playGeminiTTSBlob(blob, speakSequence, requestSequence) {
+  return new Promise((resolve, reject) => {
+    if (
+      requestSequence !== geminiTtsRequestSequence ||
+      speakSequence !== browserSpeakSequence
+    ) {
+      resolve(false);
+      return;
     }
-  };
 
-  await audio.play();
+    stopGeminiAudio();
+    geminiSpeechResolve = resolve;
+    geminiSpeechObjectUrl = URL.createObjectURL(blob);
+
+    const audio = new Audio(geminiSpeechObjectUrl);
+    geminiSpeechAudio = audio;
+
+    audio.onplay = () => {
+      if (speakSequence === browserSpeakSequence) {
+        setAvatarState("speaking");
+      }
+    };
+
+    audio.onended = () => {
+      if (geminiSpeechResolve === resolve) geminiSpeechResolve = null;
+      if (speakSequence === browserSpeakSequence) setAvatarState("idle");
+      stopGeminiAudio();
+      resolve(true);
+    };
+
+    audio.onerror = () => {
+      if (geminiSpeechResolve === resolve) geminiSpeechResolve = null;
+      stopGeminiAudio();
+      reject(new Error("Gemini audio playback failed"));
+    };
+
+    audio.play().catch(error => {
+      if (geminiSpeechAudio === audio) {
+        if (geminiSpeechResolve === resolve) geminiSpeechResolve = null;
+        stopGeminiAudio();
+        reject(error);
+      }
+    });
+  });
+}
+
+async function playGeminiTTS(
+  cleanText, emotion, speakSequence, requestSequence
+) {
+  const segments = splitGeminiTtsSegments(cleanText);
+  if (!segments.length) return;
+
+  let blob = await fetchGeminiTTSBlob(
+    segments[0], emotion, speakSequence, requestSequence
+  );
+
+  if (!blob) return;
+
+  for (let i = 0; i < segments.length; i++) {
+    if (
+      requestSequence !== geminiTtsRequestSequence ||
+      speakSequence !== browserSpeakSequence
+    ) return;
+
+    const nextAudioPromise = i + 1 < segments.length
+      ? fetchGeminiTTSBlob(
+          segments[i + 1], emotion, speakSequence, requestSequence
+        ).then(value => ({ value }), error => ({ error }))
+      : null;
+
+    const played = await playGeminiTTSBlob(
+      blob, speakSequence, requestSequence
+    );
+
+    if (!played) return;
+
+    if (nextAudioPromise) {
+      const nextResult = await nextAudioPromise;
+      if (nextResult.error) throw nextResult.error;
+      blob = nextResult.value;
+      if (!blob) return;
+    }
+  }
+
+  if (speakSequence === browserSpeakSequence) {
+    setAvatarState("idle");
+  }
 }
 
 function speak(text, emotion = "neutral") {
@@ -279,6 +363,8 @@ function speak(text, emotion = "neutral") {
     speechSynthesis.cancel();
   }
 
+  geminiTtsRequestSequence++;
+  stopGeminiAudio();
   const requestSequence = geminiTtsRequestSequence;
 
   playGeminiTTS(cleanText, emotion, speakSequence, requestSequence)
@@ -335,7 +421,10 @@ async function sendToJannat(text, imageData = null) {
     }
 
     waiting.textContent = "জান্নাত: " + data.answer;
-    messageBox.textContent = "জান্নাত তোমাকে উত্তর দিয়েছে ❤️";
+    const timing = data.timings;
+    messageBox.textContent = timing
+      ? `সময়: মোট ${timing.total}s | Gemini ${timing.gemini}s | মেমোরি ${timing.context}s`
+      : "জান্নাত তোমাকে উত্তর দিয়েছে ❤️";
     speak(data.answer, data.assistant_tone || "neutral");
 
   } catch (error) {

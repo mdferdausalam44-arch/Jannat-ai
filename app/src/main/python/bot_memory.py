@@ -2,6 +2,7 @@
 import os
 import json
 import uuid
+import time
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -519,14 +520,14 @@ def detect_emotion(message):
             "লজ্জা লাগছে", "লজ্জা পাচ্ছি", "শরম লাগছে",
             "অপ্রস্তুত লাগছে"
         ],
+        "playful": [
+            "মজা করছ", "দুষ্টুমি", "হাহা", "হাসি পাচ্ছে",
+            "পাগল", "মজা করছি"
+        ],
         "happy": [
             "খুশি", "মন খুব ভালো", "মন ভালো", "ভালো আছি",
             "ভালো লাগছে", "খুব ভালো লাগছে", "দারুণ", "চমৎকার",
             "সুন্দর হয়েছে", "ধন্যবাদ", "আনন্দ লাগছে"
-        ],
-        "playful": [
-            "মজা করছ", "দুষ্টুমি", "হাহা", "হাসি পাচ্ছে",
-            "পাগল", "মজা করছি"
         ]
     }
 
@@ -601,7 +602,7 @@ def extract_gemini_text(result):
 def ask_gemini(
     api_key, memories, history, message,
     related_history=None, emotion="neutral",
-    image_data=None, image_mime_type="image/jpeg"
+    image_data=None, image_mime_type="image/jpeg", timing_out=None
 ):
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -683,7 +684,11 @@ def ask_gemini(
         "contents": contents
     }
 
+    api_start = time.perf_counter()
     result = request_json(url, payload)
+    api_elapsed = time.perf_counter() - api_start
+    if isinstance(timing_out, dict):
+        timing_out["gemini_api"] = api_elapsed
     return extract_gemini_text(result)
 
 
