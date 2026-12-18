@@ -70,88 +70,122 @@ body {
   font-size: 14px;
 }
 
+
 .core {
+  position: relative;
   width: min(88vw, 360px);
-  aspect-ratio: 1214 / 1296;
-  height: auto;
-  margin-top: 25px;
-  border-radius: 24px;
-  display: block;
+  aspect-ratio: 1.45;
+  margin-top: 30px;
   overflow: hidden;
-  background: radial-gradient(circle, #103b4a, #07151f 75%);
-  border: 2px solid #48e7db;
-  box-shadow: 0 0 25px #16cbbd, 0 0 65px #087d8b;
-  animation: pulse 3s infinite ease-in-out,
-             jannatFloat 4s infinite ease-in-out;
+  border: 1px solid rgba(49, 210, 230, .25);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(10,75,94,.48), transparent 65%),
+    repeating-linear-gradient(0deg, transparent 0 29px, rgba(44,170,190,.045) 30px),
+    repeating-linear-gradient(90deg, transparent 0 29px, rgba(44,170,190,.045) 30px),
+    linear-gradient(145deg, #071923, #030a12 75%);
+  box-shadow: 0 0 28px rgba(0,190,220,.16), inset 0 0 35px #061c28;
+  animation: eyeFloat 4s ease-in-out infinite;
 }
 
-.core-avatar {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  object-position: center;
-  border-radius: 22px;
-}
-
-/* Jannat subtle eye animation */
-.core { position: relative; }
-
-.eye-blink {
-  position: absolute;
-  top: 15.8%;
-  width: 7.2%;
-  height: 3.2%;
-  border-radius: 50%;
-  background: linear-gradient(180deg, #f7d0c4, #e9aaa0);
-  opacity: 0;
-  transform: scaleY(0);
-  transform-origin: center;
-  animation: jannatBlink 6s infinite;
-  pointer-events: none;
-  z-index: 2;
-}
-.eye-left  { left: 39.2%; }
-.eye-right { left: 49.2%; animation-delay: .04s; }
-
-@keyframes jannatBlink {
-  0%, 93%, 100% { opacity: 0; transform: scaleY(0); }
-  94%, 96% { opacity: .96; transform: scaleY(1); }
-}
-
-.core::after {
+.core::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 12%;
+  border: 1px solid rgba(52,205,225,.12);
+  border-radius: 50%;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity .35s ease;
-  background:
-    radial-gradient(ellipse 4% 1.8% at 42.5% 17.2%, rgba(0,210,255,.55), transparent 85%),
-    radial-gradient(ellipse 4% 1.8% at 52.5% 17.2%, rgba(0,210,255,.55), transparent 85%);
 }
-body[data-jannat-state="listening"] .core::after {
+
+.digital-eye {
+  position: absolute;
+  width: 72%;
+  height: 48%;
+  left: 14%;
+  top: 26%;
+  clip-path: polygon(0 50%, 50% 0, 100% 50%, 50% 100%);
+  background: linear-gradient(180deg, #9cfaff, #087f9d 48%, #062b43);
+  filter: drop-shadow(0 0 12px #00c9e8);
+  animation: eyeGlow 3s ease-in-out infinite;
+}
+
+.digital-eye::before {
+  content: "";
+  position: absolute;
+  inset: 5px 8px;
+  clip-path: polygon(0 50%, 50% 0, 100% 50%, 50% 100%);
+  background: linear-gradient(180deg, #071c2b, #0b4056);
+}
+
+.eye-iris {
+  position: absolute;
+  width: 27%;
+  aspect-ratio: 1;
+  left: 36.5%;
+  top: 25%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #d8ffff 0 9%, #31eaff 12% 28%, #087ba9 48%, #031522 72%);
+  box-shadow: 0 0 12px #27eaff, 0 0 28px rgba(0,210,255,.65);
+  animation: irisMove 5s ease-in-out infinite;
+}
+
+.eye-iris::after {
+  content: "";
+  position: absolute;
+  inset: 35%;
+  border-radius: 50%;
+  background: #020b13;
+  box-shadow: 0 0 5px #b9ffff;
+}
+
+.eye-code {
+  position: absolute;
+  color: #58d9e9;
+  opacity: .65;
+  font: 11px monospace;
+  text-shadow: 0 0 8px #00cfff;
+  animation: codeDrift 5s ease-in-out infinite;
+}
+.code-a { top: 13%; left: 8%; }
+.code-b { top: 20%; right: 8%; animation-delay: -2s; }
+.code-c { bottom: 15%; left: 12%; animation-delay: -3s; }
+.code-d { bottom: 13%; right: 10%; animation-delay: -1s; }
+
+body[data-jannat-state="listening"] .digital-eye {
+  filter: drop-shadow(0 0 20px #00eaff);
+}
+body[data-jannat-state="processing"] .eye-iris {
+  animation: irisSpin 1.2s linear infinite;
+}
+body[data-jannat-state="processing"] .eye-code {
+  animation-duration: 1.5s;
   opacity: 1;
 }
+body[data-jannat-state="speaking"] .digital-eye {
+  animation: eyeGlow .65s ease-in-out infinite alternate;
+}
+
+@keyframes eyeFloat {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+@keyframes eyeGlow {
+  0%,100% { opacity: .82; }
+  50% { opacity: 1; }
+}
+@keyframes irisMove {
+  0%,100% { transform: translateX(0); }
+  50% { transform: translateX(9px); }
+}
+@keyframes irisSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes codeDrift {
+  0%,100% { transform: translateY(0); opacity: .4; }
+  50% { transform: translateY(-9px); opacity: .9; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .eye-blink { animation: none; }
-  .core::after { transition: none; }
-}
-
-@keyframes jannatFloat {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-9px); }
-}
-
-@keyframes pulse {
-  0%, 100% {
-    box-shadow: 0 0 25px #16cbbd,
-                0 0 65px #087d8b;
-  }
-  50% {
-    box-shadow: 0 0 40px #16cbbd,
-                0 0 90px #087d8b;
-  }
+  .core, .digital-eye, .eye-iris, .eye-code { animation: none !important; }
 }
 
 .message {
@@ -501,10 +535,14 @@ body[data-jannat-state="processing"] .mic::before {
     <p>তোমার AI সঙ্গী, সবসময় তোমার পাশে।</p>
   </div>
 
-  <div class="core">
-    <img class="core-avatar" src="/jannat-avatar.png" alt="Jannat AI avatar">
-    <span class="eye-blink eye-left" aria-hidden="true"></span>
-    <span class="eye-blink eye-right" aria-hidden="true"></span>
+  <div class="core" role="img" aria-label="Jannat digital AI eye">
+    <span class="eye-code code-a" aria-hidden="true">{ AI }</span>
+    <span class="eye-code code-b" aria-hidden="true">&lt;/&gt;</span>
+    <span class="eye-code code-c" aria-hidden="true">01 10 01</span>
+    <span class="eye-code code-d" aria-hidden="true">[ CORE ]</span>
+    <div class="digital-eye" aria-hidden="true">
+      <span class="eye-iris"></span>
+    </div>
   </div>
 
   <div class="mic-stage">
